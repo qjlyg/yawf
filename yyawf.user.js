@@ -2,7 +2,7 @@
 // @name              yyawf
 // @description       新浪微博（Vue 3 版）内容过滤与界面功能增强（非官方个人增强分支，基于 tiansh/yawf）
 // @namespace         https://github.com/tiansh
-// @version           0.1.3
+// @version           0.1.4
 // @match             *://*.weibo.com/*
 // @exclude           *://passport.weibo.com/*
 // @exclude           *://account.weibo.com/*
@@ -47,7 +47,7 @@
  * Major modifications in this fork:
  * - Optimized early page injection & added retroactive Vue 3 takeover for late-loaded scripts
  * - Added left sidebar shortcuts for "我的收藏" and "我的赞"
- * - Added browser native HTML5 video player with resolution selection, volume/mute memory, out-of-view auto-pause & native detail-layer expand with state handoff
+ * - Added browser native HTML5 video player with resolution selection, volume/mute memory, out-of-view auto-pause & theater detail modal with live comments
  * - Added "功能增强" settings tab, default config support, live hot-reload, and menu command
  */
 
@@ -1689,6 +1689,370 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         color: #ff8200;
         font-weight: 600;
       }
+      html.yawf-theater-open,
+      html.yawf-theater-open body {
+        overflow: hidden !important;
+      }
+      #yawf-video-theater-modal {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        box-sizing: border-box;
+        background: rgba(0, 0, 0, 0.78);
+        backdrop-filter: blur(4px);
+      }
+      .yawf-theater-dialog {
+        display: flex;
+        width: min(94vw, 1380px);
+        height: min(90vh, 880px);
+        border-radius: 12px;
+        overflow: hidden;
+        background: var(--w-card-background, var(--frame-background, #ffffff));
+        color: var(--w-main, #333333);
+        box-shadow: 0 16px 48px rgba(0, 0, 0, 0.55);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .yawf-theater-stage {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 100%;
+        background: #000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        overflow: hidden;
+      }
+      .yawf-theater-video-host {
+        width: 100%;
+        height: 100% !important;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #yawf-video-theater-modal .yawf-theater-stage .yawf-native-video-wrap {
+        width: 100%;
+        height: 100%;
+        max-height: 100%;
+        aspect-ratio: auto;
+        border-radius: 0;
+        margin: 0;
+      }
+      #yawf-video-theater-modal .yawf-theater-stage .yawf-native-video {
+        width: 100%;
+        height: 100%;
+        max-height: 100%;
+        object-fit: contain;
+      }
+      .yawf-theater-sidebar {
+        flex: 0 0 390px;
+        width: 390px;
+        max-width: 42vw;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        background: var(--w-card-background, var(--frame-background, #ffffff));
+        border-left: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.2));
+      }
+      .yawf-theater-header {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.18));
+      }
+      .yawf-theater-author {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        min-width: 0;
+        flex: 1;
+      }
+      .yawf-theater-avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+        background: rgba(128, 128, 128, 0.2);
+      }
+      .yawf-theater-author-meta {
+        min-width: 0;
+        flex: 1;
+      }
+      .yawf-theater-author-name {
+        display: block;
+        color: var(--w-main, #222);
+        font-weight: 600;
+        font-size: 14px;
+        text-decoration: none;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .yawf-theater-author-name:hover {
+        color: var(--w-brand, #ff8200);
+      }
+      .yawf-theater-author-sub {
+        font-size: 12px;
+        color: var(--w-sub, #939393);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .yawf-theater-header-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .yawf-theater-ext-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.28));
+        color: var(--w-sub, #666);
+        font-size: 12px;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .yawf-theater-ext-link:hover {
+        color: var(--w-brand, #ff8200);
+        border-color: var(--w-brand, #ff8200);
+      }
+      .yawf-theater-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border: none;
+        border-radius: 50%;
+        background: transparent;
+        color: var(--w-sub, #888);
+        font-size: 20px;
+        line-height: 1;
+        cursor: pointer;
+      }
+      .yawf-theater-close:hover {
+        background: rgba(128, 128, 128, 0.16);
+        color: var(--w-main, #222);
+      }
+      .yawf-theater-body {
+        flex: 1 1 auto;
+        overflow-y: auto;
+        padding: 12px 16px 20px;
+      }
+      .yawf-theater-post {
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.18));
+      }
+      .yawf-theater-text {
+        word-break: break-word;
+        white-space: pre-wrap;
+        color: var(--w-main, #333);
+        font-size: 14px;
+        line-height: 1.65;
+      }
+      .yawf-theater-text a {
+        color: var(--w-alink, #eb7350);
+        text-decoration: none;
+      }
+      .yawf-theater-text a:hover {
+        text-decoration: underline;
+      }
+      .yawf-theater-emoji {
+        display: inline-block;
+        width: 18px;
+        height: 18px;
+        vertical-align: -3px;
+        margin: 0 1px;
+      }
+      .yawf-theater-retweet {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--w-b-flat-default, rgba(128, 128, 128, 0.08));
+        font-size: 13px;
+      }
+      .yawf-theater-retweet-author {
+        font-weight: 600;
+        color: var(--w-alink, #eb7350);
+        text-decoration: none;
+        margin-right: 4px;
+      }
+      .yawf-theater-stats {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-top: 10px;
+        font-size: 12px;
+        color: var(--w-sub, #939393);
+      }
+      .yawf-theater-comments-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 0 8px;
+      }
+      .yawf-theater-comments-title {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--w-main, #222);
+      }
+      .yawf-theater-tabs {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .yawf-theater-tab {
+        padding: 3px 9px;
+        border: none;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--w-sub, #888);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .yawf-theater-tab:hover {
+        color: var(--w-main, #222);
+      }
+      .yawf-theater-tab.yawf-active {
+        background: rgba(255, 130, 0, 0.14);
+        color: var(--w-brand, #ff8200);
+        font-weight: 600;
+      }
+      .yawf-theater-comment-item {
+        display: flex;
+        gap: 10px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.12));
+      }
+      .yawf-theater-comment-avatar {
+        width: 30px;
+        height: 30px;
+        border-radius: 50%;
+        object-fit: cover;
+        flex-shrink: 0;
+        margin-top: 2px;
+        background: rgba(128, 128, 128, 0.2);
+      }
+      .yawf-theater-comment-main {
+        flex: 1;
+        min-width: 0;
+      }
+      .yawf-theater-comment-body {
+        font-size: 13px;
+        line-height: 1.6;
+        word-break: break-word;
+        color: var(--w-main, #333);
+      }
+      .yawf-theater-comment-user {
+        color: var(--w-alink, #eb7350);
+        font-weight: 500;
+        text-decoration: none;
+        margin-right: 4px;
+      }
+      .yawf-theater-comment-user:hover {
+        text-decoration: underline;
+      }
+      .yawf-theater-comment-pic {
+        display: block;
+        max-width: 140px;
+        max-height: 140px;
+        margin-top: 6px;
+        border-radius: 6px;
+        object-fit: cover;
+        cursor: zoom-in;
+      }
+      .yawf-theater-comment-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 4px;
+        font-size: 12px;
+        color: var(--w-sub, #939393);
+      }
+      .yawf-theater-sublist {
+        margin-top: 6px;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: var(--w-b-flat-default, rgba(128, 128, 128, 0.08));
+        font-size: 12.5px;
+      }
+      .yawf-theater-subitem {
+        padding: 3px 0;
+        line-height: 1.55;
+        word-break: break-word;
+      }
+      .yawf-theater-submore {
+        margin-top: 4px;
+        padding: 2px 0;
+        border: none;
+        background: transparent;
+        color: var(--w-alink, #eb7350);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .yawf-theater-submore:hover {
+        text-decoration: underline;
+      }
+      .yawf-theater-status {
+        padding: 18px 8px;
+        text-align: center;
+        color: var(--w-sub, #939393);
+        font-size: 13px;
+      }
+      .yawf-theater-more-btn {
+        display: block;
+        width: 100%;
+        margin-top: 10px;
+        padding: 8px 12px;
+        border: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.25));
+        border-radius: 8px;
+        background: transparent;
+        color: var(--w-main, #333);
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .yawf-theater-more-btn:hover {
+        border-color: var(--w-brand, #ff8200);
+        color: var(--w-brand, #ff8200);
+      }
+      @media (max-width: 860px) {
+        #yawf-video-theater-modal {
+          padding: 0;
+        }
+        .yawf-theater-dialog {
+          flex-direction: column;
+          width: 100vw;
+          height: 100vh;
+          border-radius: 0;
+        }
+        .yawf-theater-stage {
+          flex: 0 0 46vh;
+          height: 46vh;
+        }
+        .yawf-theater-sidebar {
+          flex: 1 1 auto;
+          width: 100%;
+          max-width: 100%;
+          border-left: none;
+          border-top: 1px solid var(--w-dividing-line, rgba(128, 128, 128, 0.2));
+        }
+      }
     `);
 
     const probeVideo = document.createElement('video');
@@ -2266,14 +2630,46 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
     });
 
-    // 展开微博原生视频详情弹层：状态接力、原始回调探测与多级降级触发
+    // 展开大屏视频详情弹层（左大屏原生 <video> + 右侧微博正文与实时评论区，支持双向进度/清晰度同步）
     const EXPAND_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5l-4.2 4.2M2.5 13.5l4.2-4.2"/></svg>';
     let pendingHandoff = null;
+    let activeTheaterCloseFn = null;
 
     const getUrlPathWithoutQuery = url => (typeof url === 'string' ? url.split('?')[0] : '');
 
+    const resolveOuterFeedRecord = instance => {
+      const origin = instance?.props?.originContent || instance?.proxy?.originContent || instance?.setupState?.originContent;
+      const direct = instance?.props?.content || instance?.proxy?.content || instance?.setupState?.content;
+      if (origin && typeof origin === 'object' && origin.retweeted_status) return origin;
+      let ancestorWrapper = null;
+      let firstAncestor = null;
+      const feedKeys = ['data', 'mblog', 'feed', 'item', 'detail', 'status', 'info'];
+      for (let cur = instance?.parent; cur; cur = cur.parent) {
+        const curName = getComponentName(cur.type);
+        const sources = [cur.props, cur.proxy?.$props, cur.setupState, cur.data];
+        for (const src of sources) {
+          if (!src || typeof src !== 'object') continue;
+          for (const k of feedKeys) {
+            try {
+              const cand = src[k];
+              if (!isFeedLikeObject(cand)) continue;
+              if (!firstAncestor) firstAncestor = cand;
+              if (cand.retweeted_status && (!direct || cand.retweeted_status === direct || String(cand.retweeted_status.mid || cand.retweeted_status.idstr || '') === String(direct.mid || direct.idstr || ''))) {
+                ancestorWrapper = cand;
+              }
+            } catch { /* ignore */ }
+          }
+        }
+        if (ancestorWrapper || curName === 'feed' || (curName && FEED_LIST_BOUNDARY_RE.test(curName))) break;
+      }
+      if (ancestorWrapper) return ancestorWrapper;
+      if (origin && typeof origin === 'object' && isFeedLikeObject(origin)) return origin;
+      if (direct && typeof direct === 'object') return direct;
+      return firstAncestor || findAncestorFeedData(instance);
+    };
+
     const resolveTargetFeedRecord = (instance, media) => {
-      const feedData = findAncestorFeedData(instance);
+      const feedData = resolveOuterFeedRecord(instance);
       if (!feedData) return null;
       const ret = feedData.retweeted_status;
       if (ret && typeof ret === 'object') {
@@ -2294,28 +2690,6 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       return String(feed.mid || feed.idstr || feed.id || '');
     };
 
-    const buildRichModalPayload = (instance, media, handoff) => {
-      const feed = resolveTargetFeedRecord(instance, media);
-      const pageInfo = feed?.page_info || instance?.props?.infos || instance?.props?.info || instance?.props?.pageInfo || null;
-      const payload = feed && typeof feed === 'object' ? { ...feed } : {};
-      if (feed) {
-        payload.data = feed;
-        payload.mblog = feed;
-        payload.status = feed;
-      }
-      if (pageInfo) {
-        payload.infos = pageInfo;
-        payload.info = pageInfo;
-        if (!payload.page_info) payload.page_info = pageInfo;
-      }
-      if (media?.objectId) payload.object_id = payload.object_id || media.objectId;
-      if (handoff) {
-        payload.currentTime = handoff.currentTime;
-        payload.playbackRate = handoff.playbackRate;
-      }
-      return payload;
-    };
-
     const matchesPendingHandoff = (handoff, media, instance, hostEl) => {
       if (!handoff || Date.now() > handoff.expiresAt) return false;
       if (hostEl && handoff.sourceHostEl === hostEl) return false;
@@ -2329,486 +2703,655 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       return false;
     };
 
-    const safeFnToString = fn => {
+    const getCookieValue = name => {
       try {
-        return Function.prototype.toString.call(fn).slice(0, 500);
-      } catch {
-        return '';
-      }
-    };
-
-    const IGNORED_VNODE_EVENT_RE = /^on(?:Mouse|Pointer|Touch|Key|Focus|Blur|Scroll|Wheel|Drag|Drop|Transition|Animation|Load|Error|Abort|Play$|Pause$|Ended|Waiting|Seeking|Seeked|Canplay|Progress|Timeupdate|Durationchange|Volumechange|Ratechange|Mute|Quality|Close|Cancel|Destroy|Ready|Share|Repost|Like|Attitude|Follow|Report|Danmu|Barrage)/i;
-    const REPLY_MODAL_KEY_RE = /^onUpdateFeedReplyModal$|^updateFeedReplyModal$|ReplyModal$/i;
-    const OPENER_KEY_STRONG_RE = /^on(?:Open|Show|Enter|Go|To|Jump|Pop|Trigger|Expand|Full|Update)?(?:Video|Media|Feed|Card|Reply)?(?:Layer|Modal|Dialog|Popup|Detail|Viewer|Theater|Full|Expand)$/i;
-    const OPENER_HINT_RE = /(?:^|[^p])layer|modal|dialog|popup|detail|expand|theater|viewer|tv\/show|videoDetail|openVideo|showVideo|toDetail|goDetail|评论|详情|展开/i;
-    const CONTROL_NOISE_RE = /mute|volume|sound|voice|play-?btn|pause|danmu|danmaku|barrage|speed|rate|quality|definition|pip|picture|share|repost|attitude|like|follow|collect|fav|report|dislike|close|cancel|setting/i;
-
-    const resolveReplyModalWeiboData = instance => {
-      const direct = instance?.props?.content || instance?.proxy?.content || instance?.setupState?.content;
-      if (direct && typeof direct === 'object') return direct;
-      return findAncestorFeedData(instance);
-    };
-
-    const captureOriginalOpeners = (renderVNode, instance) => {
-      const openers = [];
-      const seenFns = new Set();
-
-      const addCandidate = (fn, propKey, depth, meta) => {
-        if (Array.isArray(fn)) {
-          fn.forEach(item => addCandidate(item, propKey, depth, meta));
-          return;
+        const parts = (document.cookie || '').split(';');
+        for (const p of parts) {
+          const idx = p.indexOf('=');
+          if (idx === -1) continue;
+          if (p.slice(0, idx).trim() === name) return decodeURIComponent(p.slice(idx + 1).trim());
         }
-        if (typeof fn !== 'function' || seenFns.has(fn)) return;
-        const fnName = String(fn.name || '');
-        const fnSrc = safeFnToString(fn);
-        // 微博 FeedVideo.handlePlayerClick 仅用于直播跳转，点播场景下跳过避免无效等待
-        if (/\bhandlePlayerClick\b/.test(fnName) || /\bhandlePlayerClick\b/.test(fnSrc)) return;
-
-        const isReplyModalUpdater = REPLY_MODAL_KEY_RE.test(propKey) || REPLY_MODAL_KEY_RE.test(fnName);
-        const contextText = `${propKey} ${fnName} ${meta.elClass || ''} ${meta.elTitle || ''} ${meta.compName || ''}`;
-        const hasStrongHint = isReplyModalUpdater || OPENER_KEY_STRONG_RE.test(propKey) || OPENER_HINT_RE.test(contextText) || OPENER_HINT_RE.test(fnSrc);
-        const looksLikeControlNoise = CONTROL_NOISE_RE.test(contextText) && !hasStrongHint;
-        if (looksLikeControlNoise) return;
-
-        let score = 0;
-        if (isReplyModalUpdater) score += 200;
-        if (OPENER_KEY_STRONG_RE.test(propKey)) score += 100;
-        if (OPENER_HINT_RE.test(fnName) || OPENER_HINT_RE.test(fnSrc)) score += 80;
-        if (OPENER_HINT_RE.test(`${meta.elClass || ''} ${meta.elTitle || ''}`)) score += 45;
-        if (/\bclickHandle\b/.test(fnSrc)) score += 45;
-        if (depth === 0) score += 30;
-        if (meta.fromParentVNode) score += 35;
-        if (propKey === 'onClick' || propKey === 'onClickCapture') score += 15;
-        if (!hasStrongHint && /\b(?:play|pause|muted|volume)\b/i.test(fnSrc) && !/(?:(?:^|[^p])layer|modal|detail|router|emit|bus|store|open|show)/i.test(fnSrc)) {
-          score -= 30;
-        }
-        if (score <= 0) return;
-
-        seenFns.add(fn);
-        openers.push({
-          kind: isReplyModalUpdater ? 'reply-modal' : 'vnode',
-          propKey,
-          depth,
-          score,
-          label: `${meta.fromParentVNode ? 'parent:' : `d${depth}:`}${propKey}${fnName ? `(${fnName})` : ''}`,
-          fn,
-        });
-      };
-
-      // 1. 父组件绑定在当前视频组件 VNode 上的事件监听器
-      const parentProps = instance?.vnode?.props;
-      if (parentProps && typeof parentProps === 'object') {
-        Object.keys(parentProps).forEach(k => {
-          if (!/^on[A-Z]/.test(k) || IGNORED_VNODE_EVENT_RE.test(k)) return;
-          if (k === 'onClick' || k === 'onClickCapture' || REPLY_MODAL_KEY_RE.test(k) || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
-            addCandidate(parentProps[k], k, 0, { fromParentVNode: true });
-          }
-        });
-      }
-
-      // 2. 扫描原组件 render 返回的 VNode 树（在 createEmptyHostVNode 剔除 on* 之前）
-      const visited = new WeakSet();
-      const walk = (vn, depth) => {
-        if (!vn || typeof vn !== 'object' || depth > 6) return;
-        if (Array.isArray(vn)) {
-          vn.forEach(c => walk(c, depth));
-          return;
-        }
-        if (visited.has(vn)) return;
-        visited.add(vn);
-
-        const isComp = typeof vn.type === 'object' || typeof vn.type === 'function';
-        const compName = isComp ? (getComponentName(vn.type) || '') : '';
-        const props = vn.props;
-        if (props && typeof props === 'object') {
-          const elClass = typeof props.class === 'string' ? props.class : '';
-          const elTitle = String(props.title || props['aria-label'] || '');
-          Object.keys(props).forEach(k => {
-            const val = props[k];
-            if (typeof val !== 'function' && !Array.isArray(val)) return;
-            if (/^on[A-Z]/.test(k)) {
-              if (IGNORED_VNODE_EVENT_RE.test(k)) return;
-              if (k === 'onClick' || k === 'onClickCapture' || REPLY_MODAL_KEY_RE.test(k) || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
-                addCandidate(val, k, depth, { elClass, elTitle, compName });
-              }
-            } else if (isComp && (REPLY_MODAL_KEY_RE.test(k) || OPENER_HINT_RE.test(k))) {
-              addCandidate(val, k, depth, { elClass, elTitle, compName });
-            }
-          });
-        }
-        if (Array.isArray(vn.children)) {
-          vn.children.forEach(c => walk(c, depth + 1));
-        }
-      };
-      walk(renderVNode, 0);
-
-      openers.sort((a, b) => b.score - a.score || a.depth - b.depth);
-      instance.__yawfOriginalOpeners = openers;
-    };
-
-    const METHOD_STRONG_RE = /^(?:open|show|enter|pop|trigger|handle|on)?(?:Video|Media|Feed|Card|Full)?(?:Layer|Modal|Dialog|Popup|DetailLayer|Viewer|Theater)$/i;
-    const METHOD_VIDEO_DETAIL_RE = /^(?:open|show|to|go|enter|jump)Video(?:Detail|Page|View)?$|^(?:handle|on)?VideoClick$|^clickVideo$/i;
-    const METHOD_GENERIC_SELF_RE = /^(?:to|go|open|show|enter|jump)Detail$|^(?:handle|on)Click$|^clickHandle$|^openFull$|^expand$/i;
-    const PARAM_DATA_HINT_RE = /\b(?:data|feed|mblog|item|info|infos|media|video|detail|payload|opt|options|params|status)\b/i;
-
-    const inspectFirstParamStyle = fn => {
-      const src = safeFnToString(fn);
-      const m = src.match(/^(?:async\s+)?(?:function(?:\s+\w+)?\s*\(([^)]*)\)|\(([^)]*)\)\s*=>|(\w+)\s*=>)/);
-      const rawParams = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
-      if (!rawParams) return 'none';
-      const first = rawParams.split(',')[0].replace(/=.*$/, '').trim();
-      if (/^\{/.test(first) || PARAM_DATA_HINT_RE.test(first)) return 'data';
-      return 'event';
-    };
-
-    const collectComponentMethodOpeners = (instance, alreadySeenFns) => {
-      const replyModalMethods = [];
-      const strongMethods = [];
-      const genericSelfMethods = [];
-      const seen = new Set(alreadySeenFns || []);
-      const seenMethodKeys = new Set();
-
-      let cur = instance;
-      for (let depth = 0; cur && depth <= 12; depth += 1, cur = cur.parent) {
-        const compName = getComponentName(cur.type) || '';
-        const targetThis = cur.proxy || cur.ctx || cur;
-        const instanceKey = cur.uid ?? depth;
-        const bags = [cur.setupState, cur.type?.methods, cur.ctx];
-
-        // 向上扫描至 FeedScroll 时优先检查微博原生的 updateFeedReplyModal 入口
-        for (const bag of bags) {
-          if (!bag || typeof bag !== 'object') continue;
-          const mKey = `${instanceKey}:updateFeedReplyModal`;
-          if (seenMethodKeys.has(mKey)) continue;
-          let fn;
-          try { fn = bag.updateFeedReplyModal; } catch { fn = null; }
-          if (typeof fn === 'function' && !seen.has(fn)) {
-            seen.add(fn);
-            seenMethodKeys.add(mKey);
-            replyModalMethods.push({
-              kind: 'reply-modal',
-              tier: 'reply-modal',
-              depth,
-              score: 195,
-              label: `method:${compName || `d${depth}`}.updateFeedReplyModal`,
-              fn,
-              thisArg: targetThis,
-            });
-          }
-        }
-        if (depth > 0 && (compName === 'feed-scroll' || compName === 'weibo-root' || compName === 'app' || compName === 'home')) break;
-        if (depth > 5) continue;
-
-        for (const bag of bags) {
-          if (!bag || typeof bag !== 'object') continue;
-          let keys = [];
-          try { keys = Object.keys(bag); } catch { continue; }
-          for (const k of keys) {
-            if (!k || k.startsWith('$') || k.startsWith('_') || k.startsWith('__yawf') || k === 'updateFeedReplyModal') continue;
-            const mKey = `${instanceKey}:${k}`;
-            if (seenMethodKeys.has(mKey)) continue;
-            let fn;
-            try { fn = bag[k]; } catch { continue; }
-            if (typeof fn !== 'function' || seen.has(fn)) continue;
-            if (CONTROL_NOISE_RE.test(k) && !OPENER_HINT_RE.test(k)) continue;
-
-            if (METHOD_STRONG_RE.test(k) || METHOD_VIDEO_DETAIL_RE.test(k)) {
-              seen.add(fn);
-              seenMethodKeys.add(mKey);
-              strongMethods.push({
-                kind: 'method',
-                tier: 'strong',
-                depth,
-                score: (depth === 0 ? 110 : 85 - depth * 6) + (METHOD_STRONG_RE.test(k) ? 15 : 0),
-                label: `method:${compName || `d${depth}`}.${k}`,
-                fn,
-                thisArg: targetThis,
-                paramStyle: inspectFirstParamStyle(fn),
-              });
-            } else if (depth === 0 && METHOD_GENERIC_SELF_RE.test(k)) {
-              seen.add(fn);
-              seenMethodKeys.add(mKey);
-              genericSelfMethods.push({
-                kind: 'method',
-                tier: 'generic',
-                depth,
-                score: 40,
-                label: `method:${compName || 'self'}.${k}`,
-                fn,
-                thisArg: targetThis,
-                paramStyle: inspectFirstParamStyle(fn),
-              });
-            }
-          }
-        }
-      }
-
-      strongMethods.sort((a, b) => b.score - a.score);
-      return { replyModalMethods, strongMethods, genericSelfMethods };
-    };
-
-    const BUS_VIDEO_LAYER_RE = /video.*(?:(?:^|[^p])layer|modal|detail|dialog|popup|show|open)|(?:(?:^|[^p])layer|modal|detail|dialog|popup).*video|(?:open|show).*video|(?:open|show).*(?:^|[^p])layer/i;
-    const BUS_EXCLUDE_RE = /close|hide|destroy|remove|clear|reset|pause|stop|mute|error/i;
-
-    const collectGlobalBusAndStoreOpeners = () => {
-      const openers = [];
-      const gp = vueAppInstance?.config?.globalProperties;
-      if (!gp || typeof gp !== 'object') return openers;
-
-      // 1. 探测全局事件总线（$Bus / $bus / $mitt / $eventBus）中已注册的视频弹层监听事件
-      const busCandidates = [gp.$Bus, gp.$bus, gp.$mitt, gp.$eventBus, gp.$emitter];
-      for (const bus of busCandidates) {
-        if (!bus || typeof bus !== 'object' || typeof bus.emit !== 'function') continue;
-        let eventNames = [];
-        if (bus.all instanceof Map) {
-          eventNames = [...bus.all.keys()].filter(k => typeof k === 'string');
-        } else if (bus._events && typeof bus._events === 'object') {
-          eventNames = Object.keys(bus._events);
-        } else if (bus.events && typeof bus.events === 'object') {
-          eventNames = Object.keys(bus.events);
-        }
-        eventNames.forEach(evtName => {
-          if (BUS_VIDEO_LAYER_RE.test(evtName) && !BUS_EXCLUDE_RE.test(evtName)) {
-            openers.push({
-              kind: 'bus',
-              score: 65,
-              label: `bus.emit(${evtName})`,
-              invoke: payload => bus.emit(evtName, payload),
-            });
-          }
-        });
-      }
-
-      // 2. 探测 Vuex $store 中显式命名的视频弹层 action / mutation
-      const store = gp.$store;
-      if (store && typeof store === 'object') {
-        if (typeof store.dispatch === 'function' && store._actions && typeof store._actions === 'object') {
-          Object.keys(store._actions).forEach(act => {
-            if (BUS_VIDEO_LAYER_RE.test(act) && !BUS_EXCLUDE_RE.test(act)) {
-              openers.push({
-                kind: 'store-action',
-                score: 60,
-                label: `store.dispatch(${act})`,
-                invoke: payload => store.dispatch(act, payload),
-              });
-            }
-          });
-        }
-        if (typeof store.commit === 'function' && store._mutations && typeof store._mutations === 'object') {
-          Object.keys(store._mutations).forEach(mut => {
-            if (BUS_VIDEO_LAYER_RE.test(mut) && !BUS_EXCLUDE_RE.test(mut)) {
-              openers.push({
-                kind: 'store-mutation',
-                score: 55,
-                label: `store.commit(${mut})`,
-                invoke: payload => store.commit(mut, payload),
-              });
-            }
-          });
-        }
-      }
-      return openers;
-    };
-
-    const resolveFallbackDetailUrl = (instance, hostEl, media, handoff) => {
-      const feed = resolveTargetFeedRecord(instance, media);
-      const fid = String(media?.objectId || feed?.page_info?.object_id || '').trim();
-      const mid = String(feed?.mid || feed?.idstr || feed?.id || '').trim();
-      const uid = String(feed?.user?.idstr || feed?.user?.id || '').trim();
-      const mblogid = String(feed?.mblogid || feed?.bid || '').trim();
-      const startSec = Number.isFinite(handoff?.currentTime) && handoff.currentTime >= 1
-        ? Math.floor(handoff.currentTime)
-        : 0;
-
-      if (/^\d+:[A-Za-z0-9_-]+$/.test(fid)) {
-        const params = [];
-        if (mid) params.push(`mid=${encodeURIComponent(mid)}`);
-        if (startSec > 0) params.push(`time=${startSec}`);
-        return `https://weibo.com/tv/show/${fid}${params.length ? `?${params.join('&')}` : ''}`;
-      }
-      if (media?.pageUrl && /^https?:\/\/(?:www\.|video\.)?weibo\.com\//i.test(media.pageUrl)) {
-        return media.pageUrl;
-      }
-      if (uid && mblogid) {
-        return `https://weibo.com/${encodeURIComponent(uid)}/${encodeURIComponent(mblogid)}`;
-      }
-      const feedRoot = hostEl?.closest?.('[__yawf_component_feed__], article, .feed-card');
-      if (feedRoot) {
-        const tvLink = feedRoot.querySelector('a[href*="/tv/show/"]');
-        if (tvLink?.href) return tvLink.href;
-        const detailLink = [...feedRoot.querySelectorAll('a[href]')].find(a => {
-          const href = a.getAttribute('href') || '';
-          return /^\/\d+\/[A-Za-z0-9]+(?:[?#]|$)/.test(href);
-        });
-        if (detailLink?.href) return detailLink.href;
-      }
+      } catch { /* ignore */ }
       return '';
     };
 
-    const queryVisibleModalContainers = () => {
-      const list = [];
-      document.querySelectorAll(MODAL_DOM_SELECTOR).forEach(el => {
-        if (el.id === 'yawf-config' || el.closest?.('#yawf-config')) return;
-        const style = window.getComputedStyle?.(el);
-        if (style && (style.display === 'none' || style.visibility === 'hidden')) return;
-        const rect = el.getBoundingClientRect?.();
-        if (rect && rect.width > 100 && rect.height > 100) list.push(el);
-      });
-      return list;
+    const fetchWeiboAjaxJson = async url => {
+      const headers = {
+        Accept: 'application/json, text/plain, */*',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      const xsrf = getCookieValue('XSRF-TOKEN');
+      if (xsrf) headers['X-XSRF-TOKEN'] = xsrf;
+      const resp = await fetch(url, { credentials: 'same-origin', headers });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
     };
 
-    const createSyntheticClickEvent = targetEl => {
+    const formatWeiboDateTime = raw => {
+      if (!raw) return '';
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) return String(raw);
+      const pad = n => String(n).padStart(2, '0');
+      const now = new Date();
+      const datePart = d.getFullYear() === now.getFullYear()
+        ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+        : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      return `${datePart} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+
+    const formatWeiboCount = n => {
+      const num = Number(n || 0);
+      if (!Number.isFinite(num) || num <= 0) return '0';
+      if (num >= 10000) return `${(num / 10000).toFixed(1).replace(/\.0$/, '')}万`;
+      return String(Math.floor(num));
+    };
+
+    const stripWeiboRegionPrefix = raw => {
+      if (!raw) return '';
+      return String(raw).replace(/<[^>]+>/g, '').replace(/^\s*(?:来自|发布于)\s*/, '').trim();
+    };
+
+    const stripZeroWidth = text => String(text || '').replace(/[\u200B-\u200D\uFEFF]+$/g, '');
+
+    const appendSafeWeiboRichText = (container, htmlText, rawText) => {
+      container.textContent = '';
+      const rawHtml = typeof htmlText === 'string' && htmlText.trim() ? htmlText : '';
+      if (!rawHtml) {
+        container.textContent = stripZeroWidth(rawText || '');
+        return;
+      }
       try {
-        const evt = new MouseEvent('click', { bubbles: false, cancelable: true, view: window });
-        Object.defineProperty(evt, 'target', { value: targetEl, configurable: true });
-        Object.defineProperty(evt, 'currentTarget', { value: targetEl, configurable: true });
-        return evt;
-      } catch {
-        return {
-          type: 'click',
-          target: targetEl,
-          currentTarget: targetEl,
-          button: 0,
-          preventDefault() {},
-          stopPropagation() {},
-          stopImmediatePropagation() {},
+        const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
+        const walkNode = (node, target) => {
+          if (node.nodeType === 3) {
+            const val = stripZeroWidth(node.nodeValue || '');
+            if (val) target.appendChild(document.createTextNode(val));
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          const tag = node.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'iframe' || tag === 'object' || tag === 'embed') return;
+          if (tag === 'br') {
+            target.appendChild(document.createElement('br'));
+            return;
+          }
+          if (tag === 'img') {
+            const src = normalizeMediaUrl(node.getAttribute('src') || '');
+            const alt = node.getAttribute('alt') || node.getAttribute('title') || '';
+            if (src && /(?:sinaimg\.cn|sinajs\.cn|weibo\.com)/i.test(src)) {
+              const img = document.createElement('img');
+              img.className = 'yawf-theater-emoji';
+              img.src = src;
+              img.alt = alt;
+              if (alt) img.title = alt;
+              target.appendChild(img);
+            } else if (alt) {
+              target.appendChild(document.createTextNode(alt));
+            }
+            return;
+          }
+          if (tag === 'a') {
+            const rawHref = (node.getAttribute('href') || '').trim();
+            const normalizedHref = /^\/\/[a-z0-9.-]+\.[a-z]{2,}(?:[/?#]|$)/i.test(rawHref)
+              ? `https:${rawHref}`
+              : rawHref;
+            const isSafeHref = /^(https?:\/\/|\/(?!\/))/i.test(normalizedHref);
+            if (isSafeHref) {
+              const a = document.createElement('a');
+              a.href = normalizedHref;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              [...node.childNodes].forEach(ch => walkNode(ch, a));
+              if (a.childNodes.length) target.appendChild(a);
+              return;
+            }
+          }
+          [...node.childNodes].forEach(ch => walkNode(ch, target));
         };
+        [...doc.body.childNodes].forEach(ch => walkNode(ch, container));
+      } catch {
+        container.textContent = stripZeroWidth(rawText || rawHtml.replace(/<[^>]+>/g, ''));
       }
     };
 
-    const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const buildPostDetailUrl = feed => {
+      const uid = String(feed?.user?.idstr || feed?.user?.id || '').trim();
+      const mblogid = String(feed?.mblogid || feed?.bid || '').trim();
+      if (uid && mblogid) return `https://weibo.com/${encodeURIComponent(uid)}/${encodeURIComponent(mblogid)}`;
+      const mid = String(feed?.mid || feed?.idstr || feed?.id || '').trim();
+      if (mid) return `https://weibo.com/detail/${encodeURIComponent(mid)}`;
+      return '';
+    };
 
-    const openNativeVideoLayer = async (instance, hostEl, media, handoff) => {
-      const beforeHref = location.href;
-      const beforeModals = new Set(queryVisibleModalContainers());
-      const beforeModalWraps = new Set(document.querySelectorAll('.yawf-native-video-wrap[data-yawf-in-modal="1"]'));
+    const buildTvShowUrl = (feed, media, currentSec = 0) => {
+      const fid = String(media?.objectId || feed?.page_info?.object_id || '').trim();
+      const mid = String(feed?.mid || feed?.idstr || feed?.id || '').trim();
+      if (!/^\d+:[A-Za-z0-9_-]+$/.test(fid)) return '';
+      const params = [];
+      if (mid) params.push(`mid=${encodeURIComponent(mid)}`);
+      const sec = Number.isFinite(currentSec) && currentSec >= 1 ? Math.floor(currentSec) : 0;
+      if (sec > 0) params.push(`time=${sec}`);
+      return `https://weibo.com/tv/show/${fid}${params.length ? `?${params.join('&')}` : ''}`;
+    };
 
-      const didOpen = () => {
-        if (pendingHandoff !== handoff) return true;
-        if (location.href !== beforeHref) return true;
-        const currentModals = queryVisibleModalContainers();
-        if (currentModals.some(el => !beforeModals.has(el))) return true;
-        const currentModalWraps = document.querySelectorAll('.yawf-native-video-wrap[data-yawf-in-modal="1"]');
-        for (const w of currentModalWraps) {
-          if (!beforeModalWraps.has(w)) return true;
-        }
-        return false;
-      };
+    const closeActiveTheaterModal = () => {
+      if (typeof activeTheaterCloseFn === 'function') {
+        const fn = activeTheaterCloseFn;
+        activeTheaterCloseFn = null;
+        fn();
+      }
+    };
 
-      const vnodeOpeners = Array.isArray(instance?.__yawfOriginalOpeners) ? instance.__yawfOriginalOpeners : [];
-      const seenFns = new Set(vnodeOpeners.map(o => o.fn));
-      const { replyModalMethods, strongMethods, genericSelfMethods } = collectComponentMethodOpeners(instance, seenFns);
-      const globalOpeners = collectGlobalBusAndStoreOpeners();
-
-      const replyModalVNodes = vnodeOpeners.filter(o => o.kind === 'reply-modal');
-      const otherHighVNodes = vnodeOpeners.filter(o => o.kind !== 'reply-modal' && o.score >= 80);
-      const otherLowVNodes = vnodeOpeners.filter(o => o.kind !== 'reply-modal' && o.score < 80);
-
-      // 若已捕获父级 onUpdateFeedReplyModal，则不重复排入同源的 FeedScroll.updateFeedReplyModal
-      const dedupReplyModalMethods = replyModalVNodes.length ? [] : replyModalMethods;
-
-      const orderedCandidates = [
-        ...replyModalVNodes,
-        ...dedupReplyModalMethods,
-        ...otherHighVNodes,
-        ...strongMethods,
-        ...otherLowVNodes,
-        ...globalOpeners,
-        ...genericSelfMethods,
-      ].slice(0, 4);
-
-      if (isDebug) {
-        const ancestors = [];
-        for (let p = instance; p && ancestors.length < 10; p = p.parent) {
-          ancestors.push(getComponentName(p.type) || 'anonymous');
-        }
-        log('尝试展开微博原生视频详情弹层', {
-          ancestors: ancestors.join(' -> '),
-          mediaKey: media?.key,
-          candidates: orderedCandidates.map(c => c.label),
+    window.addEventListener('popstate', () => closeActiveTheaterModal());
+    appReady.then(app => {
+      const router = app?.config?.globalProperties?.$router;
+      if (router && typeof router.afterEach === 'function') {
+        router.afterEach(() => {
+          closeActiveTheaterModal();
         });
       }
+    });
 
-      const synthEvent = createSyntheticClickEvent(hostEl);
-      const richPayload = buildRichModalPayload(instance, media, handoff);
-      const replyModalWeiboData = resolveReplyModalWeiboData(instance);
+    const openTheaterVideoModal = (instance, hostEl, media, handoff) => {
+      closeActiveTheaterModal();
 
-      for (const candidate of orderedCandidates) {
-        let ret;
-        try {
-          if (candidate.kind === 'reply-modal') {
-            if (!replyModalWeiboData) continue;
-            // 微博 FeedScroll.updateFeedReplyModal 精确签名：{ showReplyModal: true, weiboData, commentData? }
-            ret = candidate.fn.call(candidate.thisArg || instance?.proxy || instance?.ctx || null, {
-              showReplyModal: true,
-              weiboData: replyModalWeiboData,
-            });
-          } else if (candidate.kind === 'vnode') {
-            ret = candidate.fn.call(instance?.proxy || instance?.ctx || null, synthEvent);
-          } else if (candidate.kind === 'method') {
-            if (candidate.paramStyle === 'data') {
-              ret = candidate.fn.call(candidate.thisArg, richPayload, synthEvent);
-            } else if (candidate.paramStyle === 'none') {
-              ret = candidate.fn.call(candidate.thisArg);
-            } else {
-              ret = candidate.fn.call(candidate.thisArg, synthEvent);
+      const outerFeed = resolveOuterFeedRecord(instance);
+      const videoFeed = resolveTargetFeedRecord(instance, media) || outerFeed;
+      const primaryFeed = outerFeed || videoFeed || {};
+      const retweetFeed = outerFeed?.retweeted_status && typeof outerFeed.retweeted_status === 'object'
+        ? outerFeed.retweeted_status
+        : null;
+
+      const backdrop = document.createElement('div');
+      backdrop.id = 'yawf-video-theater-modal';
+      backdrop.setAttribute('role', 'dialog');
+      backdrop.setAttribute('aria-modal', 'true');
+      backdrop.setAttribute('aria-label', '视频详情与评论');
+
+      const dialog = document.createElement('div');
+      dialog.className = 'yawf-theater-dialog';
+
+      // 左侧大屏原生视频区
+      const stage = document.createElement('div');
+      stage.className = 'yawf-theater-stage';
+      const stageHost = document.createElement('div');
+      stageHost.className = 'yawf-theater-video-host';
+      stageHost.setAttribute('data-yawf-native-video-host', '1');
+      stageHost.setAttribute('data-yawf-in-modal', '1');
+      stage.appendChild(stageHost);
+
+      // 右侧微博正文与实时评论区
+      const sidebar = document.createElement('aside');
+      sidebar.className = 'yawf-theater-sidebar';
+
+      const header = document.createElement('div');
+      header.className = 'yawf-theater-header';
+      const authorBox = document.createElement('div');
+      authorBox.className = 'yawf-theater-author';
+      const authorUser = primaryFeed?.user || videoFeed?.user || {};
+      const authorUid = String(authorUser.idstr || authorUser.id || '');
+      const authorAvatarUrl = normalizeMediaUrl(authorUser.avatar_large || authorUser.avatar_hd || authorUser.profile_image_url || '');
+      if (authorAvatarUrl) {
+        const avatar = document.createElement('img');
+        avatar.className = 'yawf-theater-avatar';
+        avatar.src = authorAvatarUrl;
+        avatar.alt = authorUser.screen_name || '';
+        authorBox.appendChild(avatar);
+      }
+      const authorMeta = document.createElement('div');
+      authorMeta.className = 'yawf-theater-author-meta';
+      const authorLink = document.createElement('a');
+      authorLink.className = 'yawf-theater-author-name';
+      authorLink.textContent = authorUser.screen_name || '微博视频';
+      if (authorUid) {
+        authorLink.href = `https://weibo.com/u/${encodeURIComponent(authorUid)}`;
+        authorLink.target = '_blank';
+        authorLink.rel = 'noopener noreferrer';
+      }
+      const subMeta = document.createElement('div');
+      subMeta.className = 'yawf-theater-author-sub';
+      const subParts = [
+        formatWeiboDateTime(primaryFeed?.created_at),
+        stripWeiboRegionPrefix(primaryFeed?.region_name || primaryFeed?.source),
+      ].filter(Boolean);
+      subMeta.textContent = subParts.join(' · ');
+      authorMeta.appendChild(authorLink);
+      if (subMeta.textContent) authorMeta.appendChild(subMeta);
+      authorBox.appendChild(authorMeta);
+
+      const headerActions = document.createElement('div');
+      headerActions.className = 'yawf-theater-header-actions';
+      const postDetailHref = buildPostDetailUrl(primaryFeed) || buildPostDetailUrl(videoFeed);
+      if (postDetailHref) {
+        const postLink = document.createElement('a');
+        postLink.className = 'yawf-theater-ext-link';
+        postLink.href = postDetailHref;
+        postLink.target = '_blank';
+        postLink.rel = 'noopener noreferrer';
+        postLink.textContent = '原微博';
+        headerActions.appendChild(postLink);
+      }
+      const initialTvHref = buildTvShowUrl(videoFeed, media, handoff?.currentTime || 0);
+      if (initialTvHref) {
+        const tvLink = document.createElement('a');
+        tvLink.className = 'yawf-theater-ext-link';
+        tvLink.href = initialTvHref;
+        tvLink.target = '_blank';
+        tvLink.rel = 'noopener noreferrer';
+        tvLink.textContent = '视频页';
+        tvLink.addEventListener('click', () => {
+          const modalVideoEl = stageHost.querySelector('video');
+          const curSec = modalVideoEl && Number.isFinite(modalVideoEl.currentTime) ? modalVideoEl.currentTime : 0;
+          const freshUrl = buildTvShowUrl(videoFeed, media, curSec);
+          if (freshUrl) tvLink.href = freshUrl;
+        });
+        headerActions.appendChild(tvLink);
+      }
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'yawf-theater-close';
+      closeBtn.title = '关闭 (Esc)';
+      closeBtn.setAttribute('aria-label', '关闭视频详情');
+      closeBtn.textContent = '×';
+      headerActions.appendChild(closeBtn);
+
+      header.appendChild(authorBox);
+      header.appendChild(headerActions);
+
+      const body = document.createElement('div');
+      body.className = 'yawf-theater-body';
+
+      // 正文与转发卡片
+      const postSection = document.createElement('div');
+      postSection.className = 'yawf-theater-post';
+      const postTextEl = document.createElement('div');
+      postTextEl.className = 'yawf-theater-text';
+      appendSafeWeiboRichText(postTextEl, primaryFeed?.text, primaryFeed?.text_raw);
+      postSection.appendChild(postTextEl);
+
+      // 长微博自动补全完整正文
+      const hydrateLongText = (targetFeed, targetEl) => {
+        const bid = String(targetFeed?.mblogid || targetFeed?.bid || '').trim();
+        if (!targetFeed?.isLongText || !bid) return;
+        fetchWeiboAjaxJson(`/ajax/statuses/longtext?id=${encodeURIComponent(bid)}`)
+          .then(res => {
+            const longText = res?.data?.longTextContent;
+            if (typeof longText === 'string' && longText.trim() && targetEl.isConnected) {
+              appendSafeWeiboRichText(targetEl, '', longText);
             }
-          } else if (typeof candidate.invoke === 'function') {
-            ret = candidate.invoke(richPayload);
+          })
+          .catch(() => {});
+      };
+      hydrateLongText(primaryFeed, postTextEl);
+
+      if (retweetFeed) {
+        const retBox = document.createElement('div');
+        retBox.className = 'yawf-theater-retweet';
+        const retUser = retweetFeed.user || {};
+        if (retUser.screen_name) {
+          const retAuthor = document.createElement('a');
+          retAuthor.className = 'yawf-theater-retweet-author';
+          retAuthor.textContent = `@${retUser.screen_name}:`;
+          const retUid = String(retUser.idstr || retUser.id || '');
+          if (retUid) {
+            retAuthor.href = `https://weibo.com/u/${encodeURIComponent(retUid)}`;
+            retAuthor.target = '_blank';
+            retAuthor.rel = 'noopener noreferrer';
+          }
+          retBox.appendChild(retAuthor);
+        }
+        const retTextEl = document.createElement('span');
+        retTextEl.className = 'yawf-theater-text';
+        appendSafeWeiboRichText(retTextEl, retweetFeed.text, retweetFeed.text_raw);
+        retBox.appendChild(retTextEl);
+        hydrateLongText(retweetFeed, retTextEl);
+        postSection.appendChild(retBox);
+      }
+
+      const statsRow = document.createElement('div');
+      statsRow.className = 'yawf-theater-stats';
+      const statsFeed = primaryFeed;
+      statsRow.innerHTML = [
+        `<span>转发 ${formatWeiboCount(statsFeed?.reposts_count)}</span>`,
+        `<span>评论 ${formatWeiboCount(statsFeed?.comments_count)}</span>`,
+        `<span>赞 ${formatWeiboCount(statsFeed?.attitudes_count)}</span>`,
+      ].join('');
+      postSection.appendChild(statsRow);
+      body.appendChild(postSection);
+
+      // 评论区头部与切换控件
+      const hasDistinctRetweet = Boolean(
+        retweetFeed &&
+        String(retweetFeed.mid || retweetFeed.idstr || '') &&
+        String(retweetFeed.mid || retweetFeed.idstr || '') !== String(primaryFeed?.mid || primaryFeed?.idstr || '')
+      );
+      let activeCommentFeed = hasDistinctRetweet && !(Number(primaryFeed?.comments_count) > 0) && Number(retweetFeed?.comments_count) > 0
+        ? retweetFeed
+        : primaryFeed;
+      let activeFlow = 0; // 0: 按热度, 1: 按时间
+      let nextMaxId = 0;
+      let requestToken = 0;
+      let isLoadingComments = false;
+
+      const commentsHead = document.createElement('div');
+      commentsHead.className = 'yawf-theater-comments-head';
+      const commentsTitle = document.createElement('div');
+      commentsTitle.className = 'yawf-theater-comments-title';
+      const updateCommentsTitle = total => {
+        const countNum = total !== undefined ? total : activeCommentFeed?.comments_count;
+        commentsTitle.textContent = Number(countNum) > 0 ? `评论 (${formatWeiboCount(countNum)})` : '评论';
+      };
+      updateCommentsTitle();
+
+      const tabsWrap = document.createElement('div');
+      tabsWrap.className = 'yawf-theater-tabs';
+      const sortTabs = [
+        { flow: 0, label: '按热度' },
+        { flow: 1, label: '按时间' },
+      ];
+      const sortTabBtns = sortTabs.map(({ flow, label }) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'yawf-theater-tab' + (flow === activeFlow ? ' yawf-active' : '');
+        btn.dataset.flow = String(flow);
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          if (activeFlow === flow) return;
+          activeFlow = flow;
+          sortTabBtns.forEach(b => b.classList.toggle('yawf-active', b.dataset.flow === String(activeFlow)));
+          loadComments(true);
+        });
+        tabsWrap.appendChild(btn);
+        return btn;
+      });
+
+      if (hasDistinctRetweet) {
+        const targetBtn = document.createElement('button');
+        targetBtn.type = 'button';
+        targetBtn.className = 'yawf-theater-tab';
+        const syncTargetLabel = () => {
+          targetBtn.textContent = activeCommentFeed === retweetFeed ? '切到当前微博' : '看原微博评论';
+        };
+        syncTargetLabel();
+        targetBtn.addEventListener('click', () => {
+          activeCommentFeed = activeCommentFeed === retweetFeed ? primaryFeed : retweetFeed;
+          syncTargetLabel();
+          updateCommentsTitle();
+          loadComments(true);
+        });
+        tabsWrap.appendChild(targetBtn);
+      }
+
+      commentsHead.appendChild(commentsTitle);
+      commentsHead.appendChild(tabsWrap);
+      body.appendChild(commentsHead);
+
+      const commentsListEl = document.createElement('div');
+      commentsListEl.className = 'yawf-theater-comments-list';
+      const statusEl = document.createElement('div');
+      statusEl.className = 'yawf-theater-status';
+      const loadMoreBtn = document.createElement('button');
+      loadMoreBtn.type = 'button';
+      loadMoreBtn.className = 'yawf-theater-more-btn';
+      loadMoreBtn.textContent = '加载更多评论';
+      loadMoreBtn.style.display = 'none';
+      loadMoreBtn.addEventListener('click', () => loadComments(false));
+
+      body.appendChild(commentsListEl);
+      body.appendChild(statusEl);
+      body.appendChild(loadMoreBtn);
+
+      sidebar.appendChild(header);
+      sidebar.appendChild(body);
+      dialog.appendChild(stage);
+      dialog.appendChild(sidebar);
+      backdrop.appendChild(dialog);
+
+      const renderSubCommentRow = sub => {
+        const row = document.createElement('div');
+        row.className = 'yawf-theater-subitem';
+        const subUser = sub?.user || {};
+        const userEl = document.createElement('a');
+        userEl.className = 'yawf-theater-comment-user';
+        userEl.textContent = `${subUser.screen_name || '用户'}:`;
+        const subUid = String(subUser.idstr || subUser.id || '');
+        if (subUid) {
+          userEl.href = `https://weibo.com/u/${encodeURIComponent(subUid)}`;
+          userEl.target = '_blank';
+          userEl.rel = 'noopener noreferrer';
+        }
+        const textSpan = document.createElement('span');
+        appendSafeWeiboRichText(textSpan, sub?.text, sub?.text_raw);
+        row.appendChild(userEl);
+        row.appendChild(textSpan);
+        return row;
+      };
+
+      const renderCommentItem = item => {
+        const row = document.createElement('div');
+        row.className = 'yawf-theater-comment-item';
+        const user = item?.user || {};
+        const uid = String(user.idstr || user.id || '');
+        const avatarUrl = normalizeMediaUrl(user.avatar_large || user.profile_image_url || '');
+        if (avatarUrl) {
+          const av = document.createElement('img');
+          av.className = 'yawf-theater-comment-avatar';
+          av.src = avatarUrl;
+          av.alt = user.screen_name || '';
+          av.loading = 'lazy';
+          row.appendChild(av);
+        }
+
+        const main = document.createElement('div');
+        main.className = 'yawf-theater-comment-main';
+
+        const cBody = document.createElement('div');
+        cBody.className = 'yawf-theater-comment-body';
+        const userLink = document.createElement('a');
+        userLink.className = 'yawf-theater-comment-user';
+        userLink.textContent = `${user.screen_name || '微博用户'}:`;
+        if (uid) {
+          userLink.href = `https://weibo.com/u/${encodeURIComponent(uid)}`;
+          userLink.target = '_blank';
+          userLink.rel = 'noopener noreferrer';
+        }
+        const contentSpan = document.createElement('span');
+        appendSafeWeiboRichText(contentSpan, item?.text, item?.text_raw);
+        cBody.appendChild(userLink);
+        cBody.appendChild(contentSpan);
+        main.appendChild(cBody);
+
+        // 评论附带图片缩略图
+        const picUrl = normalizeMediaUrl(item?.pic?.large?.url || item?.pic?.url || item?.pic?.geo?.url || '');
+        if (picUrl) {
+          const picLink = document.createElement('a');
+          picLink.href = picUrl;
+          picLink.target = '_blank';
+          picLink.rel = 'noopener noreferrer';
+          const picImg = document.createElement('img');
+          picImg.className = 'yawf-theater-comment-pic';
+          picImg.src = picUrl;
+          picImg.loading = 'lazy';
+          picImg.alt = '评论配图';
+          picLink.appendChild(picImg);
+          main.appendChild(picLink);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'yawf-theater-comment-meta';
+        const leftMeta = document.createElement('span');
+        const region = stripWeiboRegionPrefix(item?.source || item?.region_name);
+        leftMeta.textContent = [formatWeiboDateTime(item?.created_at), region].filter(Boolean).join(' · ');
+        const rightMeta = document.createElement('span');
+        const likes = Number(item?.like_counts ?? item?.like_count ?? 0);
+        rightMeta.textContent = likes > 0 ? `赞 ${formatWeiboCount(likes)}` : '';
+        meta.appendChild(leftMeta);
+        meta.appendChild(rightMeta);
+        main.appendChild(meta);
+
+        // 二级回复预览与展开加载
+        const previewSubs = Array.isArray(item?.comments) ? item.comments : [];
+        const totalSubs = Number(item?.total_number || previewSubs.length || 0);
+        if (previewSubs.length || totalSubs > 0) {
+          const subBox = document.createElement('div');
+          subBox.className = 'yawf-theater-sublist';
+          const subItemsEl = document.createElement('div');
+          const shownSubIds = new Set();
+          previewSubs.forEach(s => {
+            const sid = String(s?.idstr || s?.id || '');
+            if (sid) shownSubIds.add(sid);
+            subItemsEl.appendChild(renderSubCommentRow(s));
+          });
+          subBox.appendChild(subItemsEl);
+
+          const commentId = String(item?.idstr || item?.id || '');
+          if (commentId && totalSubs > previewSubs.length) {
+            let subMaxId = 0;
+            const subMoreBtn = document.createElement('button');
+            subMoreBtn.type = 'button';
+            subMoreBtn.className = 'yawf-theater-submore';
+            subMoreBtn.textContent = item?.more_info?.text || `查看全部 ${formatWeiboCount(totalSubs)} 条回复`;
+            subMoreBtn.addEventListener('click', async () => {
+              subMoreBtn.disabled = true;
+              subMoreBtn.textContent = '加载回复中…';
+              try {
+                const postUid = String(activeCommentFeed?.user?.idstr || activeCommentFeed?.user?.id || '');
+                const subUrl = `/ajax/statuses/buildComments?is_reload=1&id=${encodeURIComponent(commentId)}&is_show_bulletin=2&is_mix=1&fetch_level=1&max_id=${encodeURIComponent(String(subMaxId))}&count=20&uid=${encodeURIComponent(postUid)}&locale=zh-CN`;
+                const res = await fetchWeiboAjaxJson(subUrl);
+                const list = Array.isArray(res?.data) ? res.data : [];
+                list.forEach(s => {
+                  const sid = String(s?.idstr || s?.id || '');
+                  if (sid && shownSubIds.has(sid)) return;
+                  if (sid) shownSubIds.add(sid);
+                  subItemsEl.appendChild(renderSubCommentRow(s));
+                });
+                subMaxId = res?.max_id || 0;
+                if (subMaxId && String(subMaxId) !== '0' && list.length) {
+                  subMoreBtn.disabled = false;
+                  subMoreBtn.textContent = '继续加载回复';
+                } else {
+                  subMoreBtn.remove();
+                }
+              } catch {
+                subMoreBtn.disabled = false;
+                subMoreBtn.textContent = '加载回复失败，点击重试';
+              }
+            });
+            subBox.appendChild(subMoreBtn);
+          }
+          main.appendChild(subBox);
+        }
+
+        row.appendChild(main);
+        return row;
+      };
+
+      const loadComments = async reset => {
+        const targetMid = String(activeCommentFeed?.mid || activeCommentFeed?.idstr || activeCommentFeed?.id || '').trim();
+        const targetUid = String(activeCommentFeed?.user?.idstr || activeCommentFeed?.user?.id || '').trim();
+        if (!targetMid) {
+          statusEl.textContent = '当前视频缺少微博 ID，无法加载评论';
+          loadMoreBtn.style.display = 'none';
+          return;
+        }
+        if (isLoadingComments && !reset) return;
+        const myToken = ++requestToken;
+        isLoadingComments = true;
+
+        if (reset) {
+          nextMaxId = 0;
+          commentsListEl.innerHTML = '';
+          loadMoreBtn.style.display = 'none';
+          statusEl.textContent = '评论加载中…';
+        } else {
+          loadMoreBtn.disabled = true;
+          loadMoreBtn.textContent = '加载中…';
+        }
+
+        try {
+          const qs = [
+            `flow=${activeFlow}`,
+            'is_reload=1',
+            `id=${encodeURIComponent(targetMid)}`,
+            'is_show_bulletin=2',
+            'is_mix=0',
+            'count=20',
+            targetUid ? `uid=${encodeURIComponent(targetUid)}` : '',
+            'fetch_level=0',
+            'locale=zh-CN',
+            nextMaxId ? `max_id=${encodeURIComponent(String(nextMaxId))}` : '',
+          ].filter(Boolean).join('&');
+          const res = await fetchWeiboAjaxJson(`/ajax/statuses/buildComments?${qs}`);
+          if (myToken !== requestToken || !backdrop.isConnected) return;
+
+          if (res?.total_number !== undefined) updateCommentsTitle(res.total_number);
+          const rows = Array.isArray(res?.data) ? res.data : [];
+          rows.forEach(item => {
+            commentsListEl.appendChild(renderCommentItem(item));
+          });
+
+          nextMaxId = res?.max_id || 0;
+          const hasMore = Boolean(nextMaxId && String(nextMaxId) !== '0' && rows.length > 0);
+          loadMoreBtn.style.display = hasMore ? 'block' : 'none';
+          loadMoreBtn.disabled = false;
+          loadMoreBtn.textContent = '加载更多评论';
+
+          if (!commentsListEl.children.length) {
+            statusEl.textContent = '暂无评论';
+          } else if (!hasMore) {
+            statusEl.textContent = '已显示全部评论';
+          } else {
+            statusEl.textContent = '';
           }
         } catch (err) {
-          log(`展开候选 [${candidate.label}] 调用异常，继续尝试下一级`, err);
-          continue;
-        }
-
-        if (ret && typeof ret.then === 'function') {
-          try {
-            await Promise.race([ret, waitMs(2000)]);
-          } catch { /* ignore */ }
-        }
-
-        // 首次打开 ReplyModal 可能触发异步组件 chunk 加载，给予更充裕的等待窗口；命中即刻返回
-        const maxWait = candidate.kind === 'reply-modal' ? 900 : (candidate.score >= 80 ? 360 : 180);
-        const stepMs = 45;
-        for (let elapsed = 0; elapsed <= maxWait; elapsed += stepMs) {
-          if (didOpen()) {
-            log(`已通过 [${candidate.label}] 成功展开原生视频弹层`);
-            return true;
+          if (myToken !== requestToken || !backdrop.isConnected) return;
+          log('加载微博评论失败', err);
+          if (!commentsListEl.children.length) {
+            statusEl.textContent = '评论加载失败，请点击右上角「原微博」查看';
+          } else {
+            statusEl.textContent = '';
+            loadMoreBtn.style.display = 'block';
+            loadMoreBtn.disabled = false;
+            loadMoreBtn.textContent = '加载失败，点击重试';
           }
-          if (elapsed < maxWait) await waitMs(stepMs);
+        } finally {
+          if (myToken === requestToken) isLoadingComments = false;
         }
-      }
+      };
 
-      // 兜底：若未能呼出页内弹层，打开微博原生视频详情页（优先新标签页保留信息流浏览位置）
-      const fallbackUrl = resolveFallbackDetailUrl(instance, hostEl, media, handoff);
-      if (fallbackUrl) {
-        log('未检测到页内原生弹层，降级打开原生视频详情页:', fallbackUrl);
-        if (pendingHandoff === handoff) pendingHandoff = null;
-        try {
-          const opened = window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
-          if (opened) return true;
-        } catch { /* ignore */ }
-        const router = vueAppInstance?.config?.globalProperties?.$router;
-        if (router && typeof router.push === 'function') {
-          try {
-            const parsed = new URL(fallbackUrl, location.origin);
-            if (parsed.origin === location.origin) {
-              const pathWithQuery = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-              const resolved = router.resolve?.(pathWithQuery);
-              if (resolved?.matched?.length) {
-                await router.push(pathWithQuery);
-                return true;
-              }
-            }
-          } catch { /* ignore */ }
+      const onKeyDown = ev => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeActiveTheaterModal();
         }
-        location.assign(fallbackUrl);
-        return true;
-      }
+      };
 
-      if (pendingHandoff === handoff) pendingHandoff = null;
-      log('未能找到可用的原生弹层或视频详情链接');
-      return false;
+      const doClose = () => {
+        requestToken += 1;
+        document.removeEventListener('keydown', onKeyDown, true);
+        cleanupWrapBeforeRemove(stageHost);
+        document.documentElement?.classList?.remove('yawf-theater-open');
+        backdrop.remove();
+      };
+      activeTheaterCloseFn = doClose;
+
+      closeBtn.addEventListener('click', () => closeActiveTheaterModal());
+      backdrop.addEventListener('click', ev => {
+        if (ev.target === backdrop) closeActiveTheaterModal();
+      });
+      document.addEventListener('keydown', onKeyDown, true);
+
+      document.documentElement?.classList?.add('yawf-theater-open');
+      (document.body || document.documentElement).appendChild(backdrop);
+
+      // 挂载左侧大屏原生 <video>（自动承接 pendingHandoff 清晰度、播放进度、倍速与播放态）
+      mountOrUpdateNativeDom(stageHost, media, null);
+      const mountedVideo = stageHost.querySelector('video');
+      try { mountedVideo?.focus?.({ preventScroll: true }); } catch { /* ignore */ }
+
+      // 异步拉取真实微博评论
+      loadComments(true);
     };
 
     // 点击空白处收起清晰度下拉菜单
@@ -2958,7 +3501,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       const expandBtn = document.createElement('button');
       expandBtn.type = 'button';
       expandBtn.className = 'yawf-video-expand-btn';
-      expandBtn.title = '展开微博原生视频详情弹层（大屏与评论）';
+      expandBtn.title = '展开大屏视频与评论区';
       expandBtn.setAttribute('aria-label', '展开视频详情');
       expandBtn.innerHTML = `${EXPAND_ICON_SVG}<span>展开</span>`;
       expandBtn.addEventListener('click', ev => {
@@ -2996,7 +3539,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           expiresAt: Date.now() + 8000,
         };
         pendingHandoff = nextHandoff;
-        openNativeVideoLayer(activeIns, hostEl, media, nextHandoff);
+        openTheaterVideoModal(activeIns, hostEl, media, nextHandoff);
       });
 
       const qualityDropdown = document.createElement('div');
@@ -3361,8 +3904,6 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           instance.__yawfMediaDescriptor = null;
           return result;
         }
-        // 在剔除原外层点击事件之前，保留原组件/子节点的弹层触发回调供「展开」按钮调用
-        captureOriginalOpeners(result, instance);
         const hostVNode = createEmptyHostVNode(result, instance);
         if (!hostVNode) {
           instance.__yawfVideoManaged = false;
@@ -3419,6 +3960,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     // 响应配置即时热更新
     onConfigChange(['enhance::nativeVideo'], () => {
       const enabled = getConfigBoolean('enhance::nativeVideo');
+      if (!enabled) closeActiveTheaterModal();
       videoInstances.forEach(ins => {
         const el = ins.subTree?.el || ins.vnode?.el;
         if (!enabled && el && el.nodeType === 1) {
@@ -4348,9 +4890,9 @@ const CONFIG_TEMPLATE = /* html */`
         <yawf-checkbox key="enhance::videoPauseOutOfView" default="true">视频滚出可视区域（脱离当前页面视野）时自动暂停播放</yawf-checkbox>
       </yawf-rule>
       <yawf-rule id="enhance::videoExpandButton" class="yawf-rule-sub">
-        <yawf-checkbox key="enhance::videoExpandButton" default="true">视频右上角显示「展开」按钮（呼出微博原生视频详情弹层并同步进度与清晰度）</yawf-checkbox>
+        <yawf-checkbox key="enhance::videoExpandButton" default="true">视频右上角显示「展开」按钮（弹出左大屏视频 + 右侧实时评论区弹层并同步进度与清晰度）</yawf-checkbox>
       </yawf-rule>
-      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可点击「展开」呼出微博原生大屏详情弹层（自动接管弹层播放器、同步播放进度与清晰度并暂停底层视频），或即时切换清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；页面滚动使视频脱离可视区时自动暂停（画中画与全屏模式除外）；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
+      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可点击「展开」在当前页打开大屏视频与右侧微博评论区（自动同步播放进度与清晰度、暂停底层视频，关闭时回写进度），或即时切换清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；页面滚动使视频脱离可视区时自动暂停（画中画与全屏模式除外）；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
     </yawf-group>
   </yawf-tab>
   <yawf-tab name="界面清理">
