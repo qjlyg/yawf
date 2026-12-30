@@ -2,7 +2,7 @@
 // @name              yyawf
 // @description       新浪微博（Vue 3 版）内容过滤与界面功能增强（非官方个人增强分支，基于 tiansh/yawf）
 // @namespace         https://github.com/tiansh
-// @version           0.1.2
+// @version           0.1.3
 // @match             *://*.weibo.com/*
 // @exclude           *://passport.weibo.com/*
 // @exclude           *://account.weibo.com/*
@@ -2108,6 +2108,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     };
 
     const MODAL_COMPONENT_RE = /(?:^|-)(?:modal|layer|dialog|popup|drawer)(?:-|$)|(?:video|detail|reply|media)-?(?:modal|layer|dialog|popup)/i;
+    const MODAL_PROVIDER_RE = /(?:^|-)(?:provider|portal-root|container-root)$/i;
+    const FEED_LIST_BOUNDARY_RE = /^(?:feed-scroll|recycle-scroller|dynamic-scroller|dynamic-scroller-item|home|profile|main|index|app)$/i;
     const MODAL_CLASS_RE = /(?:^|[\s_-])(?:woo-modal|wbpro-layer|video-?layer|detail-?layer|reply-?modal|media-?modal|video-?modal)(?:$|[\s_-])/i;
     const MODAL_DOM_SELECTOR = [
       '.woo-modal-wrap',
@@ -2126,20 +2128,31 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     const hasModalAncestorInstance = instance => {
       for (let p = instance?.parent; p; p = p.parent) {
         const pName = getComponentName(p.type);
-        if (pName && MODAL_COMPONENT_RE.test(pName)) return true;
+        if (!pName) continue;
+        // 碰到信息流列表或顶层页面骨架立即停止，避免向上穿透误命中 woo-dialog-provider 等全局 Provider
+        if (FEED_LIST_BOUNDARY_RE.test(pName)) return false;
+        if (MODAL_PROVIDER_RE.test(pName)) continue;
+        if (MODAL_COMPONENT_RE.test(pName)) return true;
       }
       return false;
+    };
+
+    const isFeedListBoundaryElement = el => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.tagName === 'MAIN') return true;
+      return el.hasAttribute('__yawf_component_feed-scroll__') ||
+        el.hasAttribute('__yawf_component_recycle-scroller__') ||
+        el.hasAttribute('__yawf_component_dynamic-scroller-item__') ||
+        el.hasAttribute('__yawf_component_home__');
     };
 
     const isElementInsideModal = (el, instance) => {
       if (instance && hasModalAncestorInstance(instance)) return true;
       if (!el || el.nodeType !== 1) return false;
-      const matched = el.closest?.(MODAL_DOM_SELECTOR);
-      if (matched && matched.id !== 'yawf-config' && !matched.closest?.('#yawf-config')) {
-        return true;
-      }
       for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
         if (p.id === 'yawf-config') return false;
+        if (isFeedListBoundaryElement(p)) return false;
+        if (p.matches?.(MODAL_DOM_SELECTOR)) return true;
         const cls = typeof p.className === 'string' ? p.className : '';
         if (cls && MODAL_CLASS_RE.test(cls)) return true;
         const pos = window.getComputedStyle?.(p)?.position;
@@ -2325,9 +2338,16 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     };
 
     const IGNORED_VNODE_EVENT_RE = /^on(?:Mouse|Pointer|Touch|Key|Focus|Blur|Scroll|Wheel|Drag|Drop|Transition|Animation|Load|Error|Abort|Play$|Pause$|Ended|Waiting|Seeking|Seeked|Canplay|Progress|Timeupdate|Durationchange|Volumechange|Ratechange|Mute|Quality|Close|Cancel|Destroy|Ready|Share|Repost|Like|Attitude|Follow|Report|Danmu|Barrage)/i;
-    const OPENER_KEY_STRONG_RE = /^on(?:Open|Show|Enter|Go|To|Jump|Pop|Trigger|Expand|Full)?(?:Video|Media|Feed|Card)?(?:Layer|Modal|Dialog|Popup|Detail|Viewer|Theater|Full|Expand)$/i;
+    const REPLY_MODAL_KEY_RE = /^onUpdateFeedReplyModal$|^updateFeedReplyModal$|ReplyModal$/i;
+    const OPENER_KEY_STRONG_RE = /^on(?:Open|Show|Enter|Go|To|Jump|Pop|Trigger|Expand|Full|Update)?(?:Video|Media|Feed|Card|Reply)?(?:Layer|Modal|Dialog|Popup|Detail|Viewer|Theater|Full|Expand)$/i;
     const OPENER_HINT_RE = /(?:^|[^p])layer|modal|dialog|popup|detail|expand|theater|viewer|tv\/show|videoDetail|openVideo|showVideo|toDetail|goDetail|评论|详情|展开/i;
     const CONTROL_NOISE_RE = /mute|volume|sound|voice|play-?btn|pause|danmu|danmaku|barrage|speed|rate|quality|definition|pip|picture|share|repost|attitude|like|follow|collect|fav|report|dislike|close|cancel|setting/i;
+
+    const resolveReplyModalWeiboData = instance => {
+      const direct = instance?.props?.content || instance?.proxy?.content || instance?.setupState?.content;
+      if (direct && typeof direct === 'object') return direct;
+      return findAncestorFeedData(instance);
+    };
 
     const captureOriginalOpeners = (renderVNode, instance) => {
       const openers = [];
@@ -2341,15 +2361,21 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         if (typeof fn !== 'function' || seenFns.has(fn)) return;
         const fnName = String(fn.name || '');
         const fnSrc = safeFnToString(fn);
+        // 微博 FeedVideo.handlePlayerClick 仅用于直播跳转，点播场景下跳过避免无效等待
+        if (/\bhandlePlayerClick\b/.test(fnName) || /\bhandlePlayerClick\b/.test(fnSrc)) return;
+
+        const isReplyModalUpdater = REPLY_MODAL_KEY_RE.test(propKey) || REPLY_MODAL_KEY_RE.test(fnName);
         const contextText = `${propKey} ${fnName} ${meta.elClass || ''} ${meta.elTitle || ''} ${meta.compName || ''}`;
-        const hasStrongHint = OPENER_KEY_STRONG_RE.test(propKey) || OPENER_HINT_RE.test(contextText) || OPENER_HINT_RE.test(fnSrc);
+        const hasStrongHint = isReplyModalUpdater || OPENER_KEY_STRONG_RE.test(propKey) || OPENER_HINT_RE.test(contextText) || OPENER_HINT_RE.test(fnSrc);
         const looksLikeControlNoise = CONTROL_NOISE_RE.test(contextText) && !hasStrongHint;
         if (looksLikeControlNoise) return;
 
         let score = 0;
+        if (isReplyModalUpdater) score += 200;
         if (OPENER_KEY_STRONG_RE.test(propKey)) score += 100;
         if (OPENER_HINT_RE.test(fnName) || OPENER_HINT_RE.test(fnSrc)) score += 80;
         if (OPENER_HINT_RE.test(`${meta.elClass || ''} ${meta.elTitle || ''}`)) score += 45;
+        if (/\bclickHandle\b/.test(fnSrc)) score += 45;
         if (depth === 0) score += 30;
         if (meta.fromParentVNode) score += 35;
         if (propKey === 'onClick' || propKey === 'onClickCapture') score += 15;
@@ -2360,7 +2386,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
 
         seenFns.add(fn);
         openers.push({
-          kind: 'vnode',
+          kind: isReplyModalUpdater ? 'reply-modal' : 'vnode',
           propKey,
           depth,
           score,
@@ -2374,7 +2400,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       if (parentProps && typeof parentProps === 'object') {
         Object.keys(parentProps).forEach(k => {
           if (!/^on[A-Z]/.test(k) || IGNORED_VNODE_EVENT_RE.test(k)) return;
-          if (k === 'onClick' || k === 'onClickCapture' || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
+          if (k === 'onClick' || k === 'onClickCapture' || REPLY_MODAL_KEY_RE.test(k) || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
             addCandidate(parentProps[k], k, 0, { fromParentVNode: true });
           }
         });
@@ -2402,10 +2428,10 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
             if (typeof val !== 'function' && !Array.isArray(val)) return;
             if (/^on[A-Z]/.test(k)) {
               if (IGNORED_VNODE_EVENT_RE.test(k)) return;
-              if (k === 'onClick' || k === 'onClickCapture' || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
+              if (k === 'onClick' || k === 'onClickCapture' || REPLY_MODAL_KEY_RE.test(k) || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
                 addCandidate(val, k, depth, { elClass, elTitle, compName });
               }
-            } else if (isComp && OPENER_HINT_RE.test(k)) {
+            } else if (isComp && (REPLY_MODAL_KEY_RE.test(k) || OPENER_HINT_RE.test(k))) {
               addCandidate(val, k, depth, { elClass, elTitle, compName });
             }
           });
@@ -2422,7 +2448,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
 
     const METHOD_STRONG_RE = /^(?:open|show|enter|pop|trigger|handle|on)?(?:Video|Media|Feed|Card|Full)?(?:Layer|Modal|Dialog|Popup|DetailLayer|Viewer|Theater)$/i;
     const METHOD_VIDEO_DETAIL_RE = /^(?:open|show|to|go|enter|jump)Video(?:Detail|Page|View)?$|^(?:handle|on)?VideoClick$|^clickVideo$/i;
-    const METHOD_GENERIC_SELF_RE = /^(?:to|go|open|show|enter|jump)Detail$|^(?:handle|on)Click$|^openFull$|^expand$/i;
+    const METHOD_GENERIC_SELF_RE = /^(?:to|go|open|show|enter|jump)Detail$|^(?:handle|on)Click$|^clickHandle$|^openFull$|^expand$/i;
     const PARAM_DATA_HINT_RE = /\b(?:data|feed|mblog|item|info|infos|media|video|detail|payload|opt|options|params|status)\b/i;
 
     const inspectFirstParamStyle = fn => {
@@ -2436,23 +2462,51 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     };
 
     const collectComponentMethodOpeners = (instance, alreadySeenFns) => {
+      const replyModalMethods = [];
       const strongMethods = [];
       const genericSelfMethods = [];
       const seen = new Set(alreadySeenFns || []);
+      const seenMethodKeys = new Set();
 
       let cur = instance;
-      for (let depth = 0; cur && depth <= 5; depth += 1, cur = cur.parent) {
+      for (let depth = 0; cur && depth <= 12; depth += 1, cur = cur.parent) {
         const compName = getComponentName(cur.type) || '';
-        if (depth > 0 && (compName === 'feed-scroll' || compName === 'weibo-root' || compName === 'app')) break;
-
         const targetThis = cur.proxy || cur.ctx || cur;
+        const instanceKey = cur.uid ?? depth;
         const bags = [cur.setupState, cur.type?.methods, cur.ctx];
+
+        // 向上扫描至 FeedScroll 时优先检查微博原生的 updateFeedReplyModal 入口
+        for (const bag of bags) {
+          if (!bag || typeof bag !== 'object') continue;
+          const mKey = `${instanceKey}:updateFeedReplyModal`;
+          if (seenMethodKeys.has(mKey)) continue;
+          let fn;
+          try { fn = bag.updateFeedReplyModal; } catch { fn = null; }
+          if (typeof fn === 'function' && !seen.has(fn)) {
+            seen.add(fn);
+            seenMethodKeys.add(mKey);
+            replyModalMethods.push({
+              kind: 'reply-modal',
+              tier: 'reply-modal',
+              depth,
+              score: 195,
+              label: `method:${compName || `d${depth}`}.updateFeedReplyModal`,
+              fn,
+              thisArg: targetThis,
+            });
+          }
+        }
+        if (depth > 0 && (compName === 'feed-scroll' || compName === 'weibo-root' || compName === 'app' || compName === 'home')) break;
+        if (depth > 5) continue;
+
         for (const bag of bags) {
           if (!bag || typeof bag !== 'object') continue;
           let keys = [];
           try { keys = Object.keys(bag); } catch { continue; }
           for (const k of keys) {
-            if (!k || k.startsWith('$') || k.startsWith('_') || k.startsWith('__yawf')) continue;
+            if (!k || k.startsWith('$') || k.startsWith('_') || k.startsWith('__yawf') || k === 'updateFeedReplyModal') continue;
+            const mKey = `${instanceKey}:${k}`;
+            if (seenMethodKeys.has(mKey)) continue;
             let fn;
             try { fn = bag[k]; } catch { continue; }
             if (typeof fn !== 'function' || seen.has(fn)) continue;
@@ -2460,6 +2514,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
 
             if (METHOD_STRONG_RE.test(k) || METHOD_VIDEO_DETAIL_RE.test(k)) {
               seen.add(fn);
+              seenMethodKeys.add(mKey);
               strongMethods.push({
                 kind: 'method',
                 tier: 'strong',
@@ -2472,6 +2527,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
               });
             } else if (depth === 0 && METHOD_GENERIC_SELF_RE.test(k)) {
               seen.add(fn);
+              seenMethodKeys.add(mKey);
               genericSelfMethods.push({
                 kind: 'method',
                 tier: 'generic',
@@ -2488,7 +2544,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
 
       strongMethods.sort((a, b) => b.score - a.score);
-      return { strongMethods, genericSelfMethods };
+      return { replyModalMethods, strongMethods, genericSelfMethods };
     };
 
     const BUS_VIDEO_LAYER_RE = /video.*(?:(?:^|[^p])layer|modal|detail|dialog|popup|show|open)|(?:(?:^|[^p])layer|modal|detail|dialog|popup).*video|(?:open|show).*video|(?:open|show).*(?:^|[^p])layer/i;
@@ -2554,15 +2610,21 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       return openers;
     };
 
-    const resolveFallbackDetailUrl = (instance, hostEl, media) => {
+    const resolveFallbackDetailUrl = (instance, hostEl, media, handoff) => {
       const feed = resolveTargetFeedRecord(instance, media);
       const fid = String(media?.objectId || feed?.page_info?.object_id || '').trim();
       const mid = String(feed?.mid || feed?.idstr || feed?.id || '').trim();
       const uid = String(feed?.user?.idstr || feed?.user?.id || '').trim();
       const mblogid = String(feed?.mblogid || feed?.bid || '').trim();
+      const startSec = Number.isFinite(handoff?.currentTime) && handoff.currentTime >= 1
+        ? Math.floor(handoff.currentTime)
+        : 0;
 
       if (/^\d+:[A-Za-z0-9_-]+$/.test(fid)) {
-        return `https://weibo.com/tv/show/${fid}${mid ? `?mid=${encodeURIComponent(mid)}` : ''}`;
+        const params = [];
+        if (mid) params.push(`mid=${encodeURIComponent(mid)}`);
+        if (startSec > 0) params.push(`time=${startSec}`);
+        return `https://weibo.com/tv/show/${fid}${params.length ? `?${params.join('&')}` : ''}`;
       }
       if (media?.pageUrl && /^https?:\/\/(?:www\.|video\.)?weibo\.com\//i.test(media.pageUrl)) {
         return media.pageUrl;
@@ -2635,20 +2697,29 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
 
       const vnodeOpeners = Array.isArray(instance?.__yawfOriginalOpeners) ? instance.__yawfOriginalOpeners : [];
       const seenFns = new Set(vnodeOpeners.map(o => o.fn));
-      const { strongMethods, genericSelfMethods } = collectComponentMethodOpeners(instance, seenFns);
+      const { replyModalMethods, strongMethods, genericSelfMethods } = collectComponentMethodOpeners(instance, seenFns);
       const globalOpeners = collectGlobalBusAndStoreOpeners();
 
+      const replyModalVNodes = vnodeOpeners.filter(o => o.kind === 'reply-modal');
+      const otherHighVNodes = vnodeOpeners.filter(o => o.kind !== 'reply-modal' && o.score >= 80);
+      const otherLowVNodes = vnodeOpeners.filter(o => o.kind !== 'reply-modal' && o.score < 80);
+
+      // 若已捕获父级 onUpdateFeedReplyModal，则不重复排入同源的 FeedScroll.updateFeedReplyModal
+      const dedupReplyModalMethods = replyModalVNodes.length ? [] : replyModalMethods;
+
       const orderedCandidates = [
-        ...vnodeOpeners.filter(o => o.score >= 80),
+        ...replyModalVNodes,
+        ...dedupReplyModalMethods,
+        ...otherHighVNodes,
         ...strongMethods,
-        ...vnodeOpeners.filter(o => o.score < 80),
+        ...otherLowVNodes,
         ...globalOpeners,
         ...genericSelfMethods,
       ].slice(0, 4);
 
       if (isDebug) {
         const ancestors = [];
-        for (let p = instance; p && ancestors.length < 6; p = p.parent) {
+        for (let p = instance; p && ancestors.length < 10; p = p.parent) {
           ancestors.push(getComponentName(p.type) || 'anonymous');
         }
         log('尝试展开微博原生视频详情弹层', {
@@ -2660,11 +2731,19 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
 
       const synthEvent = createSyntheticClickEvent(hostEl);
       const richPayload = buildRichModalPayload(instance, media, handoff);
+      const replyModalWeiboData = resolveReplyModalWeiboData(instance);
 
       for (const candidate of orderedCandidates) {
         let ret;
         try {
-          if (candidate.kind === 'vnode') {
+          if (candidate.kind === 'reply-modal') {
+            if (!replyModalWeiboData) continue;
+            // 微博 FeedScroll.updateFeedReplyModal 精确签名：{ showReplyModal: true, weiboData, commentData? }
+            ret = candidate.fn.call(candidate.thisArg || instance?.proxy || instance?.ctx || null, {
+              showReplyModal: true,
+              weiboData: replyModalWeiboData,
+            });
+          } else if (candidate.kind === 'vnode') {
             ret = candidate.fn.call(instance?.proxy || instance?.ctx || null, synthEvent);
           } else if (candidate.kind === 'method') {
             if (candidate.paramStyle === 'data') {
@@ -2688,8 +2767,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           } catch { /* ignore */ }
         }
 
-        // 等待 Vue 更新 DOM（最多轮询 240ms，高置信候选最多 360ms）
-        const maxWait = candidate.score >= 80 ? 360 : 180;
+        // 首次打开 ReplyModal 可能触发异步组件 chunk 加载，给予更充裕的等待窗口；命中即刻返回
+        const maxWait = candidate.kind === 'reply-modal' ? 900 : (candidate.score >= 80 ? 360 : 180);
         const stepMs = 45;
         for (let elapsed = 0; elapsed <= maxWait; elapsed += stepMs) {
           if (didOpen()) {
@@ -2701,7 +2780,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
 
       // 兜底：若未能呼出页内弹层，打开微博原生视频详情页（优先新标签页保留信息流浏览位置）
-      const fallbackUrl = resolveFallbackDetailUrl(instance, hostEl, media);
+      const fallbackUrl = resolveFallbackDetailUrl(instance, hostEl, media, handoff);
       if (fallbackUrl) {
         log('未检测到页内原生弹层，降级打开原生视频详情页:', fallbackUrl);
         if (pendingHandoff === handoff) pendingHandoff = null;
@@ -2773,6 +2852,11 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         if (instance) wrap.__yawfInstance = instance;
         wrap.dataset.yawfInModal = inModal ? '1' : '0';
         wrap.dataset.yawfDedicatedPage = dedicatedPage ? '1' : '0';
+        if (matchesPendingHandoff(pendingHandoff, media, instance, hostEl)) {
+          const reusedHandoff = pendingHandoff;
+          pendingHandoff = null;
+          wrap.__yawfApplyHandoff?.(reusedHandoff);
+        }
         return;
       }
 
@@ -3043,6 +3127,51 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         const target = pickTierByPreference(media.tiers, newPref);
         if (target) switchTier(target, false);
       };
+      wrap.__yawfApplyHandoff = nextHandoff => {
+        if (!nextHandoff) return;
+        const matchedTier = (nextHandoff.tierId && media.tiers.find(t => t.id === nextHandoff.tierId)) ||
+          (nextHandoff.tierUrlPath && media.tiers.find(t => getUrlPathWithoutQuery(t.url) === nextHandoff.tierUrlPath));
+        if (matchedTier && matchedTier.id !== currentTier?.id) {
+          currentTier = matchedTier;
+          backupQueue = buildFallbackChain(currentTier);
+          updateQualityUi();
+          video.src = currentTier.url;
+          applyConfiguredVolumeToVideo(video);
+        }
+        if (nextHandoff.manualQuality) wrap.dataset.yawfManualQuality = '1';
+        wrap.dataset.yawfHandoffApplied = '1';
+        wrap.dataset.yawfHandoffTime = String(nextHandoff.currentTime || 0);
+        wrap.dataset.yawfHandoffTier = currentTier.id;
+        wrap.__yawfHandoffOrigin = nextHandoff.sourceWrap || null;
+        if (nextHandoff.sourceVideo && !nextHandoff.sourceVideo.paused) {
+          try { nextHandoff.sourceVideo.pause(); } catch { /* ignore */ }
+        }
+        const targetTime = Number(nextHandoff.currentTime || 0);
+        const targetRate = Number(nextHandoff.playbackRate || 1);
+        const shouldPlay = Boolean(nextHandoff.wasPlaying);
+        if (targetTime > 0 || shouldPlay) {
+          video.preload = shouldPlay ? 'auto' : 'metadata';
+          video.__yawfPendingSeekTime = targetTime;
+          video.__yawfPendingPlay = shouldPlay;
+          const runSeekAndPlay = () => {
+            try {
+              if (targetTime > 0) {
+                if (Number.isFinite(video.duration) && video.duration > 0) {
+                  video.currentTime = Math.min(targetTime, Math.max(0, video.duration - 0.25));
+                } else {
+                  video.currentTime = targetTime;
+                }
+              }
+              if (targetRate > 0 && targetRate !== 1) video.playbackRate = targetRate;
+            } catch { /* ignore */ }
+            video.__yawfPendingSeekTime = 0;
+            video.__yawfPendingPlay = false;
+            if (shouldPlay) video.play().catch(() => {});
+          };
+          if (video.readyState >= 1) runSeekAndPlay();
+          else video.addEventListener('loadedmetadata', runSeekAndPlay, { once: true });
+        }
+      };
       wrap.__yawfGetPlaybackState = () => ({
         currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
         playbackRate: Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1,
@@ -3189,9 +3318,11 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     const isCandidateVideoComponent = instance => {
       const name = getComponentName(instance?.type);
       if (!name) return false;
-      // 防止父子视频组件重复接管：若祖先已被接管或挂钩则跳过子组件
+      // 防止父子视频组件重复接管：若祖先已经实际接管则跳过子组件
+      let hasFeedVideoAncestor = false;
       for (let p = instance.parent; p; p = p.parent) {
-        if (p.__yawfVideoManaged || p.__yawfVideoHooked) return false;
+        if (p.__yawfVideoManaged) return false;
+        if (getComponentName(p.type) === 'feed-video') hasFeedVideoAncestor = true;
       }
       if (name === 'feed-video') return true;
       // 明确排除弹层外框、详情容器、评论区、标题/图标等非播放器组件
@@ -3199,8 +3330,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       if (name.includes('video')) {
         return Boolean(findAncestorFeedData(instance) || hasModalAncestorInstance(instance) || hasDirectMediaProps(instance));
       }
-      // 弹层内部可能直接挂载不含 "video" 字样的播放器组件（如 wbp-player）
-      if (name.includes('player') && hasModalAncestorInstance(instance)) {
+      // 弹层内部可能直接挂载不含 "video" 字样的播放器组件（如 wbp-player），但绝不抢占 feed-video 的子播放器
+      if (name.includes('player') && !hasFeedVideoAncestor && hasModalAncestorInstance(instance)) {
         return Boolean(hasDirectMediaProps(instance) || findAncestorFeedData(instance));
       }
       return false;
