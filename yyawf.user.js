@@ -2,7 +2,7 @@
 // @name              yyawf
 // @description       新浪微博（Vue 3 版）内容过滤与界面功能增强（非官方个人增强分支，基于 tiansh/yawf）
 // @namespace         https://github.com/tiansh
-// @version           0.1.0
+// @version           0.1.1
 // @match             *://*.weibo.com/*
 // @exclude           *://passport.weibo.com/*
 // @exclude           *://account.weibo.com/*
@@ -47,7 +47,7 @@
  * Major modifications in this fork:
  * - Optimized early page injection & added retroactive Vue 3 takeover for late-loaded scripts
  * - Added left sidebar shortcuts for "我的收藏" and "我的赞"
- * - Added browser native HTML5 video player with resolution selection & volume/mute memory
+ * - Added browser native HTML5 video player with resolution selection, volume/mute memory & out-of-view auto-pause
  * - Added "功能增强" settings tab, default config support, live hot-reload, and menu command
  */
 
@@ -64,6 +64,7 @@ const DEFAULT_CONFIG = {
   'enhance::videoVolume': 100,
   'enhance::videoVolumeRemember': true,
   'enhance::videoMuted': false,
+  'enhance::videoPauseOutOfView': true,
 };
 
 //#region PAGE SCRIPT
@@ -2024,12 +2025,143 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       });
     };
 
+    // 视频脱离可视区域自动暂停（兼容顶栏遮挡、内层滚动容器、虚拟列表回收与 SPA 路由切换，跳过画中画与全屏状态）
+    const activePlayingVideos = new Set();
+    const isInProtectedPlaybackMode = video => {
+      if (!video) return false;
+      if (document.pictureInPictureElement === video) return true;
+      if (video.webkitPresentationMode === 'picture-in-picture') return true;
+      const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+      if (fsEl && (fsEl === video || fsEl.contains?.(video))) return true;
+      return false;
+    };
+
+    const getTopNavbarObstruction = () => {
+      const topNav = document.querySelector('[__yawf_component_weibo-top-nav-base__], [__yawf_component_weibo-top-nav__], header');
+      if (!topNav || typeof topNav.getBoundingClientRect !== 'function') return 0;
+      const style = window.getComputedStyle?.(topNav);
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return 0;
+      if (style && style.position !== 'fixed' && style.position !== 'sticky') return 0;
+      const rect = topNav.getBoundingClientRect();
+      if (rect.top <= 4 && rect.bottom > 0 && rect.height <= 120) return rect.bottom;
+      return 0;
+    };
+
+    const isVideoOutOfViewport = (video, containerEl) => {
+      if (!video || !video.isConnected) return true;
+      const target = containerEl && containerEl.isConnected ? containerEl : video;
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return true;
+
+      const topBound = getTopNavbarObstruction();
+      const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+      const vw = window.innerWidth || document.documentElement?.clientWidth || 0;
+      if (rect.bottom <= topBound + 2) return true;
+      if (vh > 0 && rect.top >= vh - 2) return true;
+      if (rect.right <= 0 || (vw > 0 && rect.left >= vw)) return true;
+
+      // 检查是否滚出了内层可滚动父容器（如详情弹层或局部滚动区）
+      for (let p = target.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        const oy = window.getComputedStyle?.(p)?.overflowY;
+        if (oy === 'auto' || oy === 'scroll' || oy === 'clip' || (oy === 'hidden' && p.scrollHeight > p.clientHeight + 2)) {
+          const pRect = p.getBoundingClientRect();
+          if (pRect.height > 0 && (rect.bottom <= pRect.top + 2 || rect.top >= pRect.bottom - 2)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const pauseVideoIfOutOfView = (video, containerEl) => {
+      if (!video || video.paused || video.ended) {
+        activePlayingVideos.delete(video);
+        return;
+      }
+      if (!getConfigBoolean('enhance::videoPauseOutOfView')) return;
+      if (isInProtectedPlaybackMode(video)) return;
+      const box = containerEl || video.closest?.('.yawf-native-video-wrap') || video;
+      if (isVideoOutOfViewport(video, box)) {
+        log('视频已滚出当前可视区域，自动暂停播放');
+        try { video.pause(); } catch { /* ignore */ }
+        activePlayingVideos.delete(video);
+      }
+    };
+
+    const checkAllPlayingVideosInViewport = () => {
+      outOfViewRafPending = false;
+      if (!activePlayingVideos.size || !getConfigBoolean('enhance::videoPauseOutOfView')) return;
+      [...activePlayingVideos].forEach(video => {
+        pauseVideoIfOutOfView(video);
+      });
+    };
+
+    let outOfViewRafPending = false;
+    const scheduleOutOfViewCheck = () => {
+      if (outOfViewRafPending || !activePlayingVideos.size || !getConfigBoolean('enhance::videoPauseOutOfView')) return;
+      outOfViewRafPending = true;
+      requestAnimationFrame(checkAllPlayingVideosInViewport);
+    };
+
+    const viewportObserver = typeof IntersectionObserver === 'function'
+      ? new IntersectionObserver(entries => {
+        if (!getConfigBoolean('enhance::videoPauseOutOfView')) return;
+        entries.forEach(entry => {
+          const wrapEl = entry.target;
+          const video = wrapEl.tagName?.toLowerCase() === 'video' ? wrapEl : wrapEl.querySelector?.('video');
+          if (!video || video.paused) return;
+          if (!entry.isIntersecting || isVideoOutOfViewport(video, wrapEl)) {
+            pauseVideoIfOutOfView(video, wrapEl);
+          }
+        });
+      }, { threshold: [0, 0.05] })
+      : null;
+
+    // 全局捕获页面内所有 video 的播放与停止状态（无在播视频时滚动检查零开销）
+    document.addEventListener('play', ev => {
+      if (ev.target instanceof HTMLVideoElement) {
+        activePlayingVideos.add(ev.target);
+      }
+    }, true);
+    ['pause', 'ended', 'emptied'].forEach(evtName => {
+      document.addEventListener(evtName, ev => {
+        if (ev.target instanceof HTMLVideoElement) {
+          activePlayingVideos.delete(ev.target);
+        }
+      }, true);
+    });
+    window.addEventListener('scroll', scheduleOutOfViewCheck, { passive: true, capture: true });
+    window.addEventListener('resize', scheduleOutOfViewCheck, { passive: true });
+    appReady.then(app => {
+      const router = app?.config?.globalProperties?.$router;
+      if (router && typeof router.afterEach === 'function') {
+        router.afterEach(() => {
+          scheduleOutOfViewCheck();
+          setTimeout(checkAllPlayingVideosInViewport, 60);
+        });
+      }
+    });
+
     // 点击空白处收起清晰度下拉菜单
     document.addEventListener('click', ev => {
       document.querySelectorAll('.yawf-video-quality-ctrl.yawf-quality-open').forEach(ctrl => {
         if (!ctrl.contains(ev.target)) ctrl.classList.remove('yawf-quality-open');
       });
     });
+
+    const cleanupWrapBeforeRemove = hostEl => {
+      if (!hostEl?.querySelectorAll) return;
+      hostEl.querySelectorAll('.yawf-native-video-wrap').forEach(oldWrap => {
+        viewportObserver?.unobserve(oldWrap);
+        const oldVideo = oldWrap.querySelector('video');
+        if (oldVideo) {
+          activePlayingVideos.delete(oldVideo);
+          if (!oldVideo.paused && !isInProtectedPlaybackMode(oldVideo)) {
+            try { oldVideo.pause(); } catch { /* ignore */ }
+          }
+        }
+      });
+    };
 
     const mountOrUpdateNativeDom = (hostEl, media) => {
       if (!hostEl || hostEl.nodeType !== 1 || !media?.tiers?.length) return;
@@ -2038,7 +2170,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         return;
       }
 
-      // 若是虚拟列表复用了同一个 DOM 节点播放另一条微博视频，则重建内部播放器
+      // 若是虚拟列表复用了同一个 DOM 节点播放另一条微博视频，先清理并暂停旧播放器再重建
+      cleanupWrapBeforeRemove(hostEl);
       hostEl.innerHTML = '';
       wrap = document.createElement('div');
       wrap.className = 'yawf-native-video-wrap';
@@ -2142,9 +2275,16 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       qualityCtrl.appendChild(qualityBtn);
       if (hasMultipleTiers) qualityCtrl.appendChild(qualityMenu);
 
-      // 事件监听：同页互斥、真实宽高比修正、音量与静音同步记忆、解码失败自动降级
+      // 事件监听：同页互斥、在播追踪、真实宽高比修正、音量与静音同步记忆、解码失败自动降级
       video.addEventListener('play', () => {
+        activePlayingVideos.add(video);
         pauseOtherVideosOnPage(video);
+      });
+      video.addEventListener('pause', () => {
+        activePlayingVideos.delete(video);
+      });
+      video.addEventListener('ended', () => {
+        activePlayingVideos.delete(video);
       });
       video.addEventListener('loadstart', () => {
         applyConfiguredVolumeToVideo(video);
@@ -2195,6 +2335,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       wrap.appendChild(video);
       wrap.appendChild(qualityCtrl);
       hostEl.appendChild(wrap);
+      viewportObserver?.observe(wrap);
     };
 
     const createEmptyHostVNode = (originalVNode, instance) => {
@@ -2321,7 +2462,11 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       syncInstanceDom(instance);
     });
     addLifecycleListener('unmounted', '*', instance => {
-      if (videoInstances.has(instance)) videoInstances.delete(instance);
+      if (videoInstances.has(instance)) {
+        const el = instance.subTree?.el || instance.vnode?.el;
+        if (el && el.nodeType === 1) cleanupWrapBeforeRemove(el);
+        videoInstances.delete(instance);
+      }
     });
 
     // 响应配置即时热更新
@@ -2331,6 +2476,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         const el = ins.subTree?.el || ins.vnode?.el;
         if (!enabled && el && el.nodeType === 1) {
           // 切回原版播放器前清空自建 DOM，交还给 Vue 重新挂载原版子组件
+          cleanupWrapBeforeRemove(el);
           const ownWrap = el.querySelector(':scope > .yawf-native-video-wrap');
           if (ownWrap) ownWrap.remove();
           el.removeAttribute('data-yawf-native-video-host');
@@ -2352,6 +2498,11 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       document.querySelectorAll('video.yawf-native-video').forEach(video => {
         if (video.paused) applyConfiguredVolumeToVideo(video);
       });
+    });
+    onConfigChange(['enhance::videoPauseOutOfView'], () => {
+      if (getConfigBoolean('enhance::videoPauseOutOfView')) {
+        checkAllPlayingVideosInViewport();
+      }
     });
   };
 
@@ -3244,7 +3395,10 @@ const CONFIG_TEMPLATE = /* html */`
       <yawf-rule id="enhance::videoVolumeRemember" class="yawf-rule-sub">
         <yawf-checkbox key="enhance::videoVolumeRemember" default="true">自动记住调节后的音量与静音状态（跨视频及刷新后保持生效）</yawf-checkbox>
       </yawf-rule>
-      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可即时切换该视频清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
+      <yawf-rule id="enhance::videoPauseOutOfView" class="yawf-rule-sub">
+        <yawf-checkbox key="enhance::videoPauseOutOfView" default="true">视频滚出可视区域（脱离当前页面视野）时自动暂停播放</yawf-checkbox>
+      </yawf-rule>
+      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可即时切换该视频清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；页面滚动使视频脱离可视区时自动暂停（画中画与全屏模式除外）；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
     </yawf-group>
   </yawf-tab>
   <yawf-tab name="界面清理">
