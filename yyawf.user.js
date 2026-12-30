@@ -2,7 +2,7 @@
 // @name              yyawf
 // @description       新浪微博（Vue 3 版）内容过滤与界面功能增强（非官方个人增强分支，基于 tiansh/yawf）
 // @namespace         https://github.com/tiansh
-// @version           0.1.1
+// @version           0.1.2
 // @match             *://*.weibo.com/*
 // @exclude           *://passport.weibo.com/*
 // @exclude           *://account.weibo.com/*
@@ -47,7 +47,7 @@
  * Major modifications in this fork:
  * - Optimized early page injection & added retroactive Vue 3 takeover for late-loaded scripts
  * - Added left sidebar shortcuts for "我的收藏" and "我的赞"
- * - Added browser native HTML5 video player with resolution selection, volume/mute memory & out-of-view auto-pause
+ * - Added browser native HTML5 video player with resolution selection, volume/mute memory, out-of-view auto-pause & native detail-layer expand with state handoff
  * - Added "功能增强" settings tab, default config support, live hot-reload, and menu command
  */
 
@@ -65,6 +65,7 @@ const DEFAULT_CONFIG = {
   'enhance::videoVolumeRemember': true,
   'enhance::videoMuted': false,
   'enhance::videoPauseOutOfView': true,
+  'enhance::videoExpandButton': true,
 };
 
 //#region PAGE SCRIPT
@@ -1551,6 +1552,13 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         height: auto !important;
         padding: 0 !important;
       }
+      [data-yawf-native-video-host="1"][data-yawf-in-modal="1"] {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100% !important;
+      }
       .yawf-native-video-wrap {
         position: relative;
         width: clamp(min(100%, 280px), calc(520px * var(--yawf-video-aspect, 1.7778)), 100%);
@@ -1561,6 +1569,12 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         overflow: hidden;
         line-height: 0;
       }
+      .yawf-native-video-wrap[data-yawf-in-modal="1"] {
+        width: clamp(min(100%, 360px), calc(85vh * var(--yawf-video-aspect, 1.7778)), 100%);
+        max-height: 85vh;
+        border-radius: 0;
+        margin: 0 auto;
+      }
       .yawf-native-video {
         display: block;
         width: 100%;
@@ -1569,6 +1583,9 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         object-fit: contain;
         background: #000;
         outline: none;
+      }
+      .yawf-native-video-wrap[data-yawf-in-modal="1"] .yawf-native-video {
+        max-height: 85vh;
       }
       .yawf-native-video:fullscreen,
       .yawf-native-video:-webkit-full-screen {
@@ -1581,6 +1598,9 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         top: 10px;
         right: 10px;
         z-index: 5;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
         opacity: 0;
         pointer-events: none;
         transition: opacity 0.18s ease;
@@ -1593,7 +1613,12 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         opacity: 1;
         pointer-events: auto;
       }
-      .yawf-video-quality-btn {
+      .yawf-video-quality-dropdown {
+        position: relative;
+        display: inline-flex;
+      }
+      .yawf-video-quality-btn,
+      .yawf-video-expand-btn {
         display: inline-flex;
         align-items: center;
         gap: 4px;
@@ -1607,9 +1632,20 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         cursor: pointer;
         backdrop-filter: blur(6px);
       }
-      .yawf-video-quality-btn:hover {
+      .yawf-video-quality-btn:hover,
+      .yawf-video-expand-btn:hover {
         background: rgba(35, 35, 42, 0.88);
         border-color: rgba(255, 130, 0, 0.75);
+      }
+      .yawf-video-expand-btn svg {
+        width: 12px;
+        height: 12px;
+        flex-shrink: 0;
+      }
+      .yawf-native-video-wrap[data-yawf-in-modal="1"] .yawf-video-expand-btn,
+      .yawf-native-video-wrap[data-yawf-dedicated-page="1"] .yawf-video-expand-btn,
+      html.yawf-hide-video-expand .yawf-video-expand-btn {
+        display: none !important;
       }
       .yawf-video-quality-btn[data-single="1"] {
         cursor: default;
@@ -1727,11 +1763,22 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       return false;
     };
 
+    const isFeedLikeObject = obj => Boolean(
+      obj && typeof obj === 'object' && (obj.page_info || obj.retweeted_status || obj.mix_media_info)
+    );
+
     const findAncestorFeedData = instance => {
+      const feedKeys = ['data', 'mblog', 'feed', 'item', 'detail', 'status', 'info'];
       for (let cur = instance?.parent; cur; cur = cur.parent) {
-        const data = cur.props?.data || cur.proxy?.$props?.data;
-        if (data && typeof data === 'object' && (data.page_info || data.retweeted_status || data.mix_media_info)) {
-          return data;
+        const sources = [cur.props, cur.proxy?.$props, cur.setupState, cur.data];
+        for (const src of sources) {
+          if (!src || typeof src !== 'object') continue;
+          for (const k of feedKeys) {
+            try {
+              const candidate = src[k];
+              if (isFeedLikeObject(candidate)) return candidate;
+            } catch { /* ignore */ }
+          }
         }
       }
       return null;
@@ -1751,7 +1798,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       ];
       sources.forEach(src => {
         if (!src || typeof src !== 'object') return;
-        ['infos', 'info', 'mediaInfo', 'media_info', 'videoInfo', 'pageInfo', 'page_info', 'data', 'item'].forEach(k => {
+        ['infos', 'info', 'mediaInfo', 'media_info', 'videoInfo', 'pageInfo', 'page_info', 'data', 'item', 'mblog', 'detail'].forEach(k => {
           try { pushIfObj(src[k]); } catch { /* ignore */ }
         });
       });
@@ -1796,30 +1843,41 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       let poster = '';
       let aspect = 0;
       let mediaKey = '';
+      let objectId = '';
+      let pageUrl = '';
       const rawStreams = [];
 
       for (const obj of candidates) {
-        const info = obj.media_info || obj.mediaInfo || obj;
-        const objType = String(obj.object_type || obj.type || info?.object_type || '').toLowerCase();
+        const pageObj = obj.page_info || obj;
+        const info = pageObj.media_info || pageObj.mediaInfo || obj.media_info || obj.mediaInfo || pageObj;
+        const objType = String(pageObj.object_type || pageObj.type || info?.object_type || '').toLowerCase();
         if (objType === 'live' || info?.is_live === true || (info?.live_status !== undefined && info?.live_status !== null && !info?.playback_list && !info?.stream_url)) {
           isLive = true;
         }
+        if (!objectId) {
+          const rawObjId = pageObj.object_id || info?.object_id || '';
+          if (rawObjId) objectId = String(rawObjId);
+        }
+        if (!pageUrl) {
+          const rawPageUrl = pageObj.page_url || info?.page_url || pageObj.url_long || '';
+          if (typeof rawPageUrl === 'string' && rawPageUrl.trim()) pageUrl = rawPageUrl.trim();
+        }
         if (!mediaKey) {
-          mediaKey = String(obj.object_id || info?.object_id || info?.media_id || info?.video_details?.video_id_str || '');
+          mediaKey = String(pageObj.object_id || info?.object_id || info?.media_id || info?.video_details?.video_id_str || '');
         }
         if (!poster) {
-          poster = extractStringUrl(obj.page_pic) ||
-            extractStringUrl(obj.pic_info?.pic_big) ||
-            extractStringUrl(obj.big_pic_info?.pic_big) ||
+          poster = extractStringUrl(pageObj.page_pic) ||
+            extractStringUrl(pageObj.pic_info?.pic_big) ||
+            extractStringUrl(pageObj.big_pic_info?.pic_big) ||
             extractStringUrl(info?.big_pic_info?.pic_big) ||
             extractStringUrl(info?.page_pic) ||
             extractStringUrl(info?.cover) ||
             extractStringUrl(info?.poster) ||
-            extractStringUrl(obj.cover) ||
-            extractStringUrl(obj.poster);
+            extractStringUrl(pageObj.cover) ||
+            extractStringUrl(pageObj.poster);
         }
         if (!aspect) {
-          const directRatio = Number(info?.aspect_ratio || info?.video_aspect_ratio || obj.aspect_ratio);
+          const directRatio = Number(info?.aspect_ratio || info?.video_aspect_ratio || pageObj.aspect_ratio);
           if (Number.isFinite(directRatio) && directRatio > 0.25 && directRatio < 4.5) {
             aspect = directRatio;
           } else if (info?.video_orientation === 'vertical') {
@@ -1856,7 +1914,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           });
         }
 
-        const urlsMap = obj.urls || info?.urls;
+        const urlsMap = pageObj.urls || info?.urls;
         if (urlsMap && typeof urlsMap === 'object') {
           Object.entries(urlsMap).forEach(([k, v], idx) => {
             const url = extractStringUrl(v);
@@ -1910,7 +1968,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
 
       if (isLive || !rawStreams.length) {
-        return { isLive, tiers: [], poster, aspect: aspect || (16 / 9), key: mediaKey };
+        return { isLive, tiers: [], poster, aspect: aspect || (16 / 9), key: mediaKey, objectId, pageUrl };
       }
 
       // 按清晰度档位聚合：同一清晰度下优先 H.264 (avc) 以保证全平台硬解无黑屏，其余兼容流作为错误自动降级备选
@@ -1967,6 +2025,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         poster,
         aspect: aspect > 0.25 && aspect < 4.5 ? aspect : (16 / 9),
         key: mediaKey,
+        objectId,
+        pageUrl,
       };
     };
 
@@ -2047,11 +2107,62 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       return 0;
     };
 
+    const MODAL_COMPONENT_RE = /(?:^|-)(?:modal|layer|dialog|popup|drawer)(?:-|$)|(?:video|detail|reply|media)-?(?:modal|layer|dialog|popup)/i;
+    const MODAL_CLASS_RE = /(?:^|[\s_-])(?:woo-modal|wbpro-layer|video-?layer|detail-?layer|reply-?modal|media-?modal|video-?modal)(?:$|[\s_-])/i;
+    const MODAL_DOM_SELECTOR = [
+      '.woo-modal-wrap',
+      '.woo-modal-main',
+      '.wbpro-layer',
+      '[aria-modal="true"]',
+      '[role="dialog"]',
+      '[class*="VideoLayer"]',
+      '[class*="video-layer"]',
+      '[class*="videoLayer"]',
+      '[class*="DetailLayer"]',
+      '[class*="ReplyModal"]',
+      '[class*="VideoModal"]',
+    ].join(', ');
+
+    const hasModalAncestorInstance = instance => {
+      for (let p = instance?.parent; p; p = p.parent) {
+        const pName = getComponentName(p.type);
+        if (pName && MODAL_COMPONENT_RE.test(pName)) return true;
+      }
+      return false;
+    };
+
+    const isElementInsideModal = (el, instance) => {
+      if (instance && hasModalAncestorInstance(instance)) return true;
+      if (!el || el.nodeType !== 1) return false;
+      const matched = el.closest?.(MODAL_DOM_SELECTOR);
+      if (matched && matched.id !== 'yawf-config' && !matched.closest?.('#yawf-config')) {
+        return true;
+      }
+      for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+        if (p.id === 'yawf-config') return false;
+        const cls = typeof p.className === 'string' ? p.className : '';
+        if (cls && MODAL_CLASS_RE.test(cls)) return true;
+        const pos = window.getComputedStyle?.(p)?.position;
+        if (pos === 'fixed' && p.tagName !== 'HEADER') {
+          const rect = p.getBoundingClientRect?.();
+          if (rect && rect.height >= 260 && rect.width >= 300) return true;
+        }
+      }
+      return false;
+    };
+
+    const isDedicatedVideoPage = () => /^\/tv\/show\//i.test(location.pathname);
+
     const isVideoOutOfViewport = (video, containerEl) => {
       if (!video || !video.isConnected) return true;
       const target = containerEl && containerEl.isConnected ? containerEl : video;
       const rect = target.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return true;
+
+      // 弹层内视频为固定浮层大屏，滚动右侧评论区或遮罩下方列表时不应被误判为滚出视野（仅隐藏/卸载时暂停）
+      if (target.dataset?.yawfInModal === '1' || isElementInsideModal(target)) {
+        return false;
+      }
 
       const topBound = getTopNavbarObstruction();
       const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
@@ -2060,7 +2171,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       if (vh > 0 && rect.top >= vh - 2) return true;
       if (rect.right <= 0 || (vw > 0 && rect.left >= vw)) return true;
 
-      // 检查是否滚出了内层可滚动父容器（如详情弹层或局部滚动区）
+      // 检查是否滚出了内层可滚动父容器（如局部滚动区）
       for (let p = target.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
         const oy = window.getComputedStyle?.(p)?.overflowY;
         if (oy === 'auto' || oy === 'scroll' || oy === 'clip' || (oy === 'hidden' && p.scrollHeight > p.clientHeight + 2)) {
@@ -2142,6 +2253,485 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
     });
 
+    // 展开微博原生视频详情弹层：状态接力、原始回调探测与多级降级触发
+    const EXPAND_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5l-4.2 4.2M2.5 13.5l4.2-4.2"/></svg>';
+    let pendingHandoff = null;
+
+    const getUrlPathWithoutQuery = url => (typeof url === 'string' ? url.split('?')[0] : '');
+
+    const resolveTargetFeedRecord = (instance, media) => {
+      const feedData = findAncestorFeedData(instance);
+      if (!feedData) return null;
+      const ret = feedData.retweeted_status;
+      if (ret && typeof ret === 'object') {
+        const retObjId = String(ret.page_info?.object_id || '');
+        const matchRet = Boolean(
+          (media?.objectId && retObjId && media.objectId === retObjId) ||
+          (media?.key && retObjId && media.key === retObjId) ||
+          (!feedData.page_info?.media_info && ret.page_info?.media_info)
+        );
+        if (matchRet) return ret;
+      }
+      return feedData;
+    };
+
+    const extractFeedId = (instance, media) => {
+      const feed = resolveTargetFeedRecord(instance, media);
+      if (!feed) return '';
+      return String(feed.mid || feed.idstr || feed.id || '');
+    };
+
+    const buildRichModalPayload = (instance, media, handoff) => {
+      const feed = resolveTargetFeedRecord(instance, media);
+      const pageInfo = feed?.page_info || instance?.props?.infos || instance?.props?.info || instance?.props?.pageInfo || null;
+      const payload = feed && typeof feed === 'object' ? { ...feed } : {};
+      if (feed) {
+        payload.data = feed;
+        payload.mblog = feed;
+        payload.status = feed;
+      }
+      if (pageInfo) {
+        payload.infos = pageInfo;
+        payload.info = pageInfo;
+        if (!payload.page_info) payload.page_info = pageInfo;
+      }
+      if (media?.objectId) payload.object_id = payload.object_id || media.objectId;
+      if (handoff) {
+        payload.currentTime = handoff.currentTime;
+        payload.playbackRate = handoff.playbackRate;
+      }
+      return payload;
+    };
+
+    const matchesPendingHandoff = (handoff, media, instance, hostEl) => {
+      if (!handoff || Date.now() > handoff.expiresAt) return false;
+      if (hostEl && handoff.sourceHostEl === hostEl) return false;
+      if (handoff.mediaKey && media?.key && handoff.mediaKey === media.key) return true;
+      if (handoff.objectId && media?.objectId && handoff.objectId === media.objectId) return true;
+      const feedId = extractFeedId(instance, media);
+      if (handoff.feedId && feedId && handoff.feedId === feedId) return true;
+      if (handoff.tierUrlPath && Array.isArray(media?.tiers)) {
+        if (media.tiers.some(t => getUrlPathWithoutQuery(t.url) === handoff.tierUrlPath)) return true;
+      }
+      return false;
+    };
+
+    const safeFnToString = fn => {
+      try {
+        return Function.prototype.toString.call(fn).slice(0, 500);
+      } catch {
+        return '';
+      }
+    };
+
+    const IGNORED_VNODE_EVENT_RE = /^on(?:Mouse|Pointer|Touch|Key|Focus|Blur|Scroll|Wheel|Drag|Drop|Transition|Animation|Load|Error|Abort|Play$|Pause$|Ended|Waiting|Seeking|Seeked|Canplay|Progress|Timeupdate|Durationchange|Volumechange|Ratechange|Mute|Quality|Close|Cancel|Destroy|Ready|Share|Repost|Like|Attitude|Follow|Report|Danmu|Barrage)/i;
+    const OPENER_KEY_STRONG_RE = /^on(?:Open|Show|Enter|Go|To|Jump|Pop|Trigger|Expand|Full)?(?:Video|Media|Feed|Card)?(?:Layer|Modal|Dialog|Popup|Detail|Viewer|Theater|Full|Expand)$/i;
+    const OPENER_HINT_RE = /(?:^|[^p])layer|modal|dialog|popup|detail|expand|theater|viewer|tv\/show|videoDetail|openVideo|showVideo|toDetail|goDetail|评论|详情|展开/i;
+    const CONTROL_NOISE_RE = /mute|volume|sound|voice|play-?btn|pause|danmu|danmaku|barrage|speed|rate|quality|definition|pip|picture|share|repost|attitude|like|follow|collect|fav|report|dislike|close|cancel|setting/i;
+
+    const captureOriginalOpeners = (renderVNode, instance) => {
+      const openers = [];
+      const seenFns = new Set();
+
+      const addCandidate = (fn, propKey, depth, meta) => {
+        if (Array.isArray(fn)) {
+          fn.forEach(item => addCandidate(item, propKey, depth, meta));
+          return;
+        }
+        if (typeof fn !== 'function' || seenFns.has(fn)) return;
+        const fnName = String(fn.name || '');
+        const fnSrc = safeFnToString(fn);
+        const contextText = `${propKey} ${fnName} ${meta.elClass || ''} ${meta.elTitle || ''} ${meta.compName || ''}`;
+        const hasStrongHint = OPENER_KEY_STRONG_RE.test(propKey) || OPENER_HINT_RE.test(contextText) || OPENER_HINT_RE.test(fnSrc);
+        const looksLikeControlNoise = CONTROL_NOISE_RE.test(contextText) && !hasStrongHint;
+        if (looksLikeControlNoise) return;
+
+        let score = 0;
+        if (OPENER_KEY_STRONG_RE.test(propKey)) score += 100;
+        if (OPENER_HINT_RE.test(fnName) || OPENER_HINT_RE.test(fnSrc)) score += 80;
+        if (OPENER_HINT_RE.test(`${meta.elClass || ''} ${meta.elTitle || ''}`)) score += 45;
+        if (depth === 0) score += 30;
+        if (meta.fromParentVNode) score += 35;
+        if (propKey === 'onClick' || propKey === 'onClickCapture') score += 15;
+        if (!hasStrongHint && /\b(?:play|pause|muted|volume)\b/i.test(fnSrc) && !/(?:(?:^|[^p])layer|modal|detail|router|emit|bus|store|open|show)/i.test(fnSrc)) {
+          score -= 30;
+        }
+        if (score <= 0) return;
+
+        seenFns.add(fn);
+        openers.push({
+          kind: 'vnode',
+          propKey,
+          depth,
+          score,
+          label: `${meta.fromParentVNode ? 'parent:' : `d${depth}:`}${propKey}${fnName ? `(${fnName})` : ''}`,
+          fn,
+        });
+      };
+
+      // 1. 父组件绑定在当前视频组件 VNode 上的事件监听器
+      const parentProps = instance?.vnode?.props;
+      if (parentProps && typeof parentProps === 'object') {
+        Object.keys(parentProps).forEach(k => {
+          if (!/^on[A-Z]/.test(k) || IGNORED_VNODE_EVENT_RE.test(k)) return;
+          if (k === 'onClick' || k === 'onClickCapture' || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
+            addCandidate(parentProps[k], k, 0, { fromParentVNode: true });
+          }
+        });
+      }
+
+      // 2. 扫描原组件 render 返回的 VNode 树（在 createEmptyHostVNode 剔除 on* 之前）
+      const visited = new WeakSet();
+      const walk = (vn, depth) => {
+        if (!vn || typeof vn !== 'object' || depth > 6) return;
+        if (Array.isArray(vn)) {
+          vn.forEach(c => walk(c, depth));
+          return;
+        }
+        if (visited.has(vn)) return;
+        visited.add(vn);
+
+        const isComp = typeof vn.type === 'object' || typeof vn.type === 'function';
+        const compName = isComp ? (getComponentName(vn.type) || '') : '';
+        const props = vn.props;
+        if (props && typeof props === 'object') {
+          const elClass = typeof props.class === 'string' ? props.class : '';
+          const elTitle = String(props.title || props['aria-label'] || '');
+          Object.keys(props).forEach(k => {
+            const val = props[k];
+            if (typeof val !== 'function' && !Array.isArray(val)) return;
+            if (/^on[A-Z]/.test(k)) {
+              if (IGNORED_VNODE_EVENT_RE.test(k)) return;
+              if (k === 'onClick' || k === 'onClickCapture' || OPENER_KEY_STRONG_RE.test(k) || OPENER_HINT_RE.test(k)) {
+                addCandidate(val, k, depth, { elClass, elTitle, compName });
+              }
+            } else if (isComp && OPENER_HINT_RE.test(k)) {
+              addCandidate(val, k, depth, { elClass, elTitle, compName });
+            }
+          });
+        }
+        if (Array.isArray(vn.children)) {
+          vn.children.forEach(c => walk(c, depth + 1));
+        }
+      };
+      walk(renderVNode, 0);
+
+      openers.sort((a, b) => b.score - a.score || a.depth - b.depth);
+      instance.__yawfOriginalOpeners = openers;
+    };
+
+    const METHOD_STRONG_RE = /^(?:open|show|enter|pop|trigger|handle|on)?(?:Video|Media|Feed|Card|Full)?(?:Layer|Modal|Dialog|Popup|DetailLayer|Viewer|Theater)$/i;
+    const METHOD_VIDEO_DETAIL_RE = /^(?:open|show|to|go|enter|jump)Video(?:Detail|Page|View)?$|^(?:handle|on)?VideoClick$|^clickVideo$/i;
+    const METHOD_GENERIC_SELF_RE = /^(?:to|go|open|show|enter|jump)Detail$|^(?:handle|on)Click$|^openFull$|^expand$/i;
+    const PARAM_DATA_HINT_RE = /\b(?:data|feed|mblog|item|info|infos|media|video|detail|payload|opt|options|params|status)\b/i;
+
+    const inspectFirstParamStyle = fn => {
+      const src = safeFnToString(fn);
+      const m = src.match(/^(?:async\s+)?(?:function(?:\s+\w+)?\s*\(([^)]*)\)|\(([^)]*)\)\s*=>|(\w+)\s*=>)/);
+      const rawParams = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
+      if (!rawParams) return 'none';
+      const first = rawParams.split(',')[0].replace(/=.*$/, '').trim();
+      if (/^\{/.test(first) || PARAM_DATA_HINT_RE.test(first)) return 'data';
+      return 'event';
+    };
+
+    const collectComponentMethodOpeners = (instance, alreadySeenFns) => {
+      const strongMethods = [];
+      const genericSelfMethods = [];
+      const seen = new Set(alreadySeenFns || []);
+
+      let cur = instance;
+      for (let depth = 0; cur && depth <= 5; depth += 1, cur = cur.parent) {
+        const compName = getComponentName(cur.type) || '';
+        if (depth > 0 && (compName === 'feed-scroll' || compName === 'weibo-root' || compName === 'app')) break;
+
+        const targetThis = cur.proxy || cur.ctx || cur;
+        const bags = [cur.setupState, cur.type?.methods, cur.ctx];
+        for (const bag of bags) {
+          if (!bag || typeof bag !== 'object') continue;
+          let keys = [];
+          try { keys = Object.keys(bag); } catch { continue; }
+          for (const k of keys) {
+            if (!k || k.startsWith('$') || k.startsWith('_') || k.startsWith('__yawf')) continue;
+            let fn;
+            try { fn = bag[k]; } catch { continue; }
+            if (typeof fn !== 'function' || seen.has(fn)) continue;
+            if (CONTROL_NOISE_RE.test(k) && !OPENER_HINT_RE.test(k)) continue;
+
+            if (METHOD_STRONG_RE.test(k) || METHOD_VIDEO_DETAIL_RE.test(k)) {
+              seen.add(fn);
+              strongMethods.push({
+                kind: 'method',
+                tier: 'strong',
+                depth,
+                score: (depth === 0 ? 110 : 85 - depth * 6) + (METHOD_STRONG_RE.test(k) ? 15 : 0),
+                label: `method:${compName || `d${depth}`}.${k}`,
+                fn,
+                thisArg: targetThis,
+                paramStyle: inspectFirstParamStyle(fn),
+              });
+            } else if (depth === 0 && METHOD_GENERIC_SELF_RE.test(k)) {
+              seen.add(fn);
+              genericSelfMethods.push({
+                kind: 'method',
+                tier: 'generic',
+                depth,
+                score: 40,
+                label: `method:${compName || 'self'}.${k}`,
+                fn,
+                thisArg: targetThis,
+                paramStyle: inspectFirstParamStyle(fn),
+              });
+            }
+          }
+        }
+      }
+
+      strongMethods.sort((a, b) => b.score - a.score);
+      return { strongMethods, genericSelfMethods };
+    };
+
+    const BUS_VIDEO_LAYER_RE = /video.*(?:(?:^|[^p])layer|modal|detail|dialog|popup|show|open)|(?:(?:^|[^p])layer|modal|detail|dialog|popup).*video|(?:open|show).*video|(?:open|show).*(?:^|[^p])layer/i;
+    const BUS_EXCLUDE_RE = /close|hide|destroy|remove|clear|reset|pause|stop|mute|error/i;
+
+    const collectGlobalBusAndStoreOpeners = () => {
+      const openers = [];
+      const gp = vueAppInstance?.config?.globalProperties;
+      if (!gp || typeof gp !== 'object') return openers;
+
+      // 1. 探测全局事件总线（$Bus / $bus / $mitt / $eventBus）中已注册的视频弹层监听事件
+      const busCandidates = [gp.$Bus, gp.$bus, gp.$mitt, gp.$eventBus, gp.$emitter];
+      for (const bus of busCandidates) {
+        if (!bus || typeof bus !== 'object' || typeof bus.emit !== 'function') continue;
+        let eventNames = [];
+        if (bus.all instanceof Map) {
+          eventNames = [...bus.all.keys()].filter(k => typeof k === 'string');
+        } else if (bus._events && typeof bus._events === 'object') {
+          eventNames = Object.keys(bus._events);
+        } else if (bus.events && typeof bus.events === 'object') {
+          eventNames = Object.keys(bus.events);
+        }
+        eventNames.forEach(evtName => {
+          if (BUS_VIDEO_LAYER_RE.test(evtName) && !BUS_EXCLUDE_RE.test(evtName)) {
+            openers.push({
+              kind: 'bus',
+              score: 65,
+              label: `bus.emit(${evtName})`,
+              invoke: payload => bus.emit(evtName, payload),
+            });
+          }
+        });
+      }
+
+      // 2. 探测 Vuex $store 中显式命名的视频弹层 action / mutation
+      const store = gp.$store;
+      if (store && typeof store === 'object') {
+        if (typeof store.dispatch === 'function' && store._actions && typeof store._actions === 'object') {
+          Object.keys(store._actions).forEach(act => {
+            if (BUS_VIDEO_LAYER_RE.test(act) && !BUS_EXCLUDE_RE.test(act)) {
+              openers.push({
+                kind: 'store-action',
+                score: 60,
+                label: `store.dispatch(${act})`,
+                invoke: payload => store.dispatch(act, payload),
+              });
+            }
+          });
+        }
+        if (typeof store.commit === 'function' && store._mutations && typeof store._mutations === 'object') {
+          Object.keys(store._mutations).forEach(mut => {
+            if (BUS_VIDEO_LAYER_RE.test(mut) && !BUS_EXCLUDE_RE.test(mut)) {
+              openers.push({
+                kind: 'store-mutation',
+                score: 55,
+                label: `store.commit(${mut})`,
+                invoke: payload => store.commit(mut, payload),
+              });
+            }
+          });
+        }
+      }
+      return openers;
+    };
+
+    const resolveFallbackDetailUrl = (instance, hostEl, media) => {
+      const feed = resolveTargetFeedRecord(instance, media);
+      const fid = String(media?.objectId || feed?.page_info?.object_id || '').trim();
+      const mid = String(feed?.mid || feed?.idstr || feed?.id || '').trim();
+      const uid = String(feed?.user?.idstr || feed?.user?.id || '').trim();
+      const mblogid = String(feed?.mblogid || feed?.bid || '').trim();
+
+      if (/^\d+:[A-Za-z0-9_-]+$/.test(fid)) {
+        return `https://weibo.com/tv/show/${fid}${mid ? `?mid=${encodeURIComponent(mid)}` : ''}`;
+      }
+      if (media?.pageUrl && /^https?:\/\/(?:www\.|video\.)?weibo\.com\//i.test(media.pageUrl)) {
+        return media.pageUrl;
+      }
+      if (uid && mblogid) {
+        return `https://weibo.com/${encodeURIComponent(uid)}/${encodeURIComponent(mblogid)}`;
+      }
+      const feedRoot = hostEl?.closest?.('[__yawf_component_feed__], article, .feed-card');
+      if (feedRoot) {
+        const tvLink = feedRoot.querySelector('a[href*="/tv/show/"]');
+        if (tvLink?.href) return tvLink.href;
+        const detailLink = [...feedRoot.querySelectorAll('a[href]')].find(a => {
+          const href = a.getAttribute('href') || '';
+          return /^\/\d+\/[A-Za-z0-9]+(?:[?#]|$)/.test(href);
+        });
+        if (detailLink?.href) return detailLink.href;
+      }
+      return '';
+    };
+
+    const queryVisibleModalContainers = () => {
+      const list = [];
+      document.querySelectorAll(MODAL_DOM_SELECTOR).forEach(el => {
+        if (el.id === 'yawf-config' || el.closest?.('#yawf-config')) return;
+        const style = window.getComputedStyle?.(el);
+        if (style && (style.display === 'none' || style.visibility === 'hidden')) return;
+        const rect = el.getBoundingClientRect?.();
+        if (rect && rect.width > 100 && rect.height > 100) list.push(el);
+      });
+      return list;
+    };
+
+    const createSyntheticClickEvent = targetEl => {
+      try {
+        const evt = new MouseEvent('click', { bubbles: false, cancelable: true, view: window });
+        Object.defineProperty(evt, 'target', { value: targetEl, configurable: true });
+        Object.defineProperty(evt, 'currentTarget', { value: targetEl, configurable: true });
+        return evt;
+      } catch {
+        return {
+          type: 'click',
+          target: targetEl,
+          currentTarget: targetEl,
+          button: 0,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        };
+      }
+    };
+
+    const waitMs = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    const openNativeVideoLayer = async (instance, hostEl, media, handoff) => {
+      const beforeHref = location.href;
+      const beforeModals = new Set(queryVisibleModalContainers());
+      const beforeModalWraps = new Set(document.querySelectorAll('.yawf-native-video-wrap[data-yawf-in-modal="1"]'));
+
+      const didOpen = () => {
+        if (pendingHandoff !== handoff) return true;
+        if (location.href !== beforeHref) return true;
+        const currentModals = queryVisibleModalContainers();
+        if (currentModals.some(el => !beforeModals.has(el))) return true;
+        const currentModalWraps = document.querySelectorAll('.yawf-native-video-wrap[data-yawf-in-modal="1"]');
+        for (const w of currentModalWraps) {
+          if (!beforeModalWraps.has(w)) return true;
+        }
+        return false;
+      };
+
+      const vnodeOpeners = Array.isArray(instance?.__yawfOriginalOpeners) ? instance.__yawfOriginalOpeners : [];
+      const seenFns = new Set(vnodeOpeners.map(o => o.fn));
+      const { strongMethods, genericSelfMethods } = collectComponentMethodOpeners(instance, seenFns);
+      const globalOpeners = collectGlobalBusAndStoreOpeners();
+
+      const orderedCandidates = [
+        ...vnodeOpeners.filter(o => o.score >= 80),
+        ...strongMethods,
+        ...vnodeOpeners.filter(o => o.score < 80),
+        ...globalOpeners,
+        ...genericSelfMethods,
+      ].slice(0, 4);
+
+      if (isDebug) {
+        const ancestors = [];
+        for (let p = instance; p && ancestors.length < 6; p = p.parent) {
+          ancestors.push(getComponentName(p.type) || 'anonymous');
+        }
+        log('尝试展开微博原生视频详情弹层', {
+          ancestors: ancestors.join(' -> '),
+          mediaKey: media?.key,
+          candidates: orderedCandidates.map(c => c.label),
+        });
+      }
+
+      const synthEvent = createSyntheticClickEvent(hostEl);
+      const richPayload = buildRichModalPayload(instance, media, handoff);
+
+      for (const candidate of orderedCandidates) {
+        let ret;
+        try {
+          if (candidate.kind === 'vnode') {
+            ret = candidate.fn.call(instance?.proxy || instance?.ctx || null, synthEvent);
+          } else if (candidate.kind === 'method') {
+            if (candidate.paramStyle === 'data') {
+              ret = candidate.fn.call(candidate.thisArg, richPayload, synthEvent);
+            } else if (candidate.paramStyle === 'none') {
+              ret = candidate.fn.call(candidate.thisArg);
+            } else {
+              ret = candidate.fn.call(candidate.thisArg, synthEvent);
+            }
+          } else if (typeof candidate.invoke === 'function') {
+            ret = candidate.invoke(richPayload);
+          }
+        } catch (err) {
+          log(`展开候选 [${candidate.label}] 调用异常，继续尝试下一级`, err);
+          continue;
+        }
+
+        if (ret && typeof ret.then === 'function') {
+          try {
+            await Promise.race([ret, waitMs(2000)]);
+          } catch { /* ignore */ }
+        }
+
+        // 等待 Vue 更新 DOM（最多轮询 240ms，高置信候选最多 360ms）
+        const maxWait = candidate.score >= 80 ? 360 : 180;
+        const stepMs = 45;
+        for (let elapsed = 0; elapsed <= maxWait; elapsed += stepMs) {
+          if (didOpen()) {
+            log(`已通过 [${candidate.label}] 成功展开原生视频弹层`);
+            return true;
+          }
+          if (elapsed < maxWait) await waitMs(stepMs);
+        }
+      }
+
+      // 兜底：若未能呼出页内弹层，打开微博原生视频详情页（优先新标签页保留信息流浏览位置）
+      const fallbackUrl = resolveFallbackDetailUrl(instance, hostEl, media);
+      if (fallbackUrl) {
+        log('未检测到页内原生弹层，降级打开原生视频详情页:', fallbackUrl);
+        if (pendingHandoff === handoff) pendingHandoff = null;
+        try {
+          const opened = window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+          if (opened) return true;
+        } catch { /* ignore */ }
+        const router = vueAppInstance?.config?.globalProperties?.$router;
+        if (router && typeof router.push === 'function') {
+          try {
+            const parsed = new URL(fallbackUrl, location.origin);
+            if (parsed.origin === location.origin) {
+              const pathWithQuery = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+              const resolved = router.resolve?.(pathWithQuery);
+              if (resolved?.matched?.length) {
+                await router.push(pathWithQuery);
+                return true;
+              }
+            }
+          } catch { /* ignore */ }
+        }
+        location.assign(fallbackUrl);
+        return true;
+      }
+
+      if (pendingHandoff === handoff) pendingHandoff = null;
+      log('未能找到可用的原生弹层或视频详情链接');
+      return false;
+    };
+
     // 点击空白处收起清晰度下拉菜单
     document.addEventListener('click', ev => {
       document.querySelectorAll('.yawf-video-quality-ctrl.yawf-quality-open').forEach(ctrl => {
@@ -2154,6 +2744,15 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       hostEl.querySelectorAll('.yawf-native-video-wrap').forEach(oldWrap => {
         viewportObserver?.unobserve(oldWrap);
         const oldVideo = oldWrap.querySelector('video');
+        // 弹层关闭时，把最新播放进度与清晰度同步回底层信息流卡片（保持底层暂停）
+        const originWrap = oldWrap.__yawfHandoffOrigin;
+        if (originWrap && originWrap.isConnected && typeof originWrap.__yawfSyncStateFromModal === 'function') {
+          const modalState = oldWrap.__yawfGetPlaybackState?.();
+          if (modalState) {
+            try { originWrap.__yawfSyncStateFromModal(modalState); } catch { /* ignore */ }
+          }
+        }
+        oldWrap.__yawfHandoffOrigin = null;
         if (oldVideo) {
           activePlayingVideos.delete(oldVideo);
           if (!oldVideo.paused && !isInProtectedPlaybackMode(oldVideo)) {
@@ -2163,10 +2762,17 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       });
     };
 
-    const mountOrUpdateNativeDom = (hostEl, media) => {
+    const mountOrUpdateNativeDom = (hostEl, media, instance) => {
       if (!hostEl || hostEl.nodeType !== 1 || !media?.tiers?.length) return;
+      const inModal = isElementInsideModal(hostEl, instance);
+      const dedicatedPage = isDedicatedVideoPage();
+      hostEl.dataset.yawfInModal = inModal ? '1' : '0';
+
       let wrap = hostEl.querySelector(':scope > .yawf-native-video-wrap');
       if (wrap && wrap.dataset.yawfMediaKey === media.key) {
+        if (instance) wrap.__yawfInstance = instance;
+        wrap.dataset.yawfInModal = inModal ? '1' : '0';
+        wrap.dataset.yawfDedicatedPage = dedicatedPage ? '1' : '0';
         return;
       }
 
@@ -2176,10 +2782,33 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       wrap = document.createElement('div');
       wrap.className = 'yawf-native-video-wrap';
       wrap.dataset.yawfMediaKey = media.key;
+      wrap.dataset.yawfInModal = inModal ? '1' : '0';
+      wrap.dataset.yawfDedicatedPage = dedicatedPage ? '1' : '0';
+      wrap.__yawfInstance = instance || null;
       wrap.style.setProperty('--yawf-video-aspect', String(Number(media.aspect.toFixed(4))));
+
+      // 检测是否承接刚刚点击「展开」触发的播放状态接力（清晰度 + 播放进度 + 播放状态）
+      let handoff = null;
+      if (matchesPendingHandoff(pendingHandoff, media, instance, hostEl)) {
+        handoff = pendingHandoff;
+        pendingHandoff = null;
+      }
 
       const pref = getConfigString('enhance::videoQuality') || 'best';
       let currentTier = pickTierByPreference(media.tiers, pref);
+      if (handoff) {
+        const matchedTier = (handoff.tierId && media.tiers.find(t => t.id === handoff.tierId)) ||
+          (handoff.tierUrlPath && media.tiers.find(t => getUrlPathWithoutQuery(t.url) === handoff.tierUrlPath));
+        if (matchedTier) currentTier = matchedTier;
+        if (handoff.manualQuality) wrap.dataset.yawfManualQuality = '1';
+        wrap.dataset.yawfHandoffApplied = '1';
+        wrap.dataset.yawfHandoffTime = String(handoff.currentTime || 0);
+        wrap.dataset.yawfHandoffTier = currentTier.id;
+        wrap.__yawfHandoffOrigin = handoff.sourceWrap || null;
+        if (handoff.sourceVideo && !handoff.sourceVideo.paused) {
+          try { handoff.sourceVideo.pause(); } catch { /* ignore */ }
+        }
+      }
       let backupQueue = [];
 
       const buildFallbackChain = selectedTier => {
@@ -2197,16 +2826,97 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       video.className = 'yawf-native-video';
       video.controls = true;
       video.playsInline = true;
-      video.preload = 'none';
+      video.preload = handoff && (handoff.currentTime > 0 || handoff.wasPlaying)
+        ? (handoff.wasPlaying ? 'auto' : 'metadata')
+        : 'none';
       video.autoplay = false;
       video.loop = false;
       if (media.poster) video.poster = media.poster;
       video.src = currentTier.url;
       applyConfiguredVolumeToVideo(video);
 
-      // 右上角悬停清晰度切换胶囊
+      if (handoff && (handoff.currentTime > 0 || handoff.wasPlaying)) {
+        const targetTime = Number(handoff.currentTime || 0);
+        const targetRate = Number(handoff.playbackRate || 1);
+        const shouldPlay = Boolean(handoff.wasPlaying);
+        video.__yawfPendingSeekTime = targetTime;
+        video.__yawfPendingPlay = shouldPlay;
+        const applyHandoffPlayback = () => {
+          try {
+            if (targetTime > 0) {
+              if (Number.isFinite(video.duration) && video.duration > 0) {
+                video.currentTime = Math.min(targetTime, Math.max(0, video.duration - 0.25));
+              } else {
+                video.currentTime = targetTime;
+              }
+            }
+            if (targetRate > 0 && targetRate !== 1) {
+              video.playbackRate = targetRate;
+            }
+          } catch { /* ignore */ }
+          video.__yawfPendingSeekTime = 0;
+          video.__yawfPendingPlay = false;
+          if (shouldPlay) {
+            video.play().catch(() => {});
+          }
+        };
+        if (video.readyState >= 1) {
+          applyHandoffPlayback();
+        } else {
+          video.addEventListener('loadedmetadata', applyHandoffPlayback, { once: true });
+        }
+      }
+
+      // 右上角悬停控件区：「展开」按钮 + 清晰度切换胶囊
       const qualityCtrl = document.createElement('div');
       qualityCtrl.className = 'yawf-video-quality-ctrl';
+
+      const expandBtn = document.createElement('button');
+      expandBtn.type = 'button';
+      expandBtn.className = 'yawf-video-expand-btn';
+      expandBtn.title = '展开微博原生视频详情弹层（大屏与评论）';
+      expandBtn.setAttribute('aria-label', '展开视频详情');
+      expandBtn.innerHTML = `${EXPAND_ICON_SVG}<span>展开</span>`;
+      expandBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        qualityCtrl.classList.remove('yawf-quality-open');
+        if (wrap.dataset.yawfInModal === '1') return;
+
+        const wasPlaying = !video.paused && !video.ended;
+        const currentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const playbackRate = Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1;
+
+        // 展开前暂停底层信息流视频与页面内其他视频
+        activePlayingVideos.delete(video);
+        if (!video.paused) {
+          try { video.pause(); } catch { /* ignore */ }
+        }
+        pauseOtherVideosOnPage(null);
+
+        const activeIns = wrap.__yawfInstance || instance;
+        const nextHandoff = {
+          mediaKey: media.key,
+          objectId: media.objectId || '',
+          feedId: extractFeedId(activeIns, media),
+          tierId: currentTier?.id || '',
+          tierUrlPath: getUrlPathWithoutQuery(currentTier?.url || ''),
+          manualQuality: wrap.dataset.yawfManualQuality === '1',
+          currentTime,
+          playbackRate,
+          wasPlaying,
+          sourceHostEl: hostEl,
+          sourceWrap: wrap,
+          sourceVideo: video,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + 8000,
+        };
+        pendingHandoff = nextHandoff;
+        openNativeVideoLayer(activeIns, hostEl, media, nextHandoff);
+      });
+
+      const qualityDropdown = document.createElement('div');
+      qualityDropdown.className = 'yawf-video-quality-dropdown';
       const qualityBtn = document.createElement('button');
       qualityBtn.type = 'button';
       qualityBtn.className = 'yawf-video-quality-btn';
@@ -2272,8 +2982,10 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         });
       }
       updateQualityUi();
-      qualityCtrl.appendChild(qualityBtn);
-      if (hasMultipleTiers) qualityCtrl.appendChild(qualityMenu);
+      qualityDropdown.appendChild(qualityBtn);
+      if (hasMultipleTiers) qualityDropdown.appendChild(qualityMenu);
+      qualityCtrl.appendChild(expandBtn);
+      qualityCtrl.appendChild(qualityDropdown);
 
       // 事件监听：同页互斥、在播追踪、真实宽高比修正、音量与静音同步记忆、解码失败自动降级
       video.addEventListener('play', () => {
@@ -2330,6 +3042,44 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         if (!video.paused || video.currentTime > 0) return;
         const target = pickTierByPreference(media.tiers, newPref);
         if (target) switchTier(target, false);
+      };
+      wrap.__yawfGetPlaybackState = () => ({
+        currentTime: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+        playbackRate: Number.isFinite(video.playbackRate) && video.playbackRate > 0 ? video.playbackRate : 1,
+        tierId: currentTier?.id || '',
+        manualQuality: wrap.dataset.yawfManualQuality === '1',
+      });
+      wrap.__yawfSyncStateFromModal = modalState => {
+        if (!modalState) return;
+        if (modalState.tierId && modalState.tierId !== currentTier?.id) {
+          const targetTier = media.tiers.find(t => t.id === modalState.tierId);
+          if (targetTier) {
+            currentTier = targetTier;
+            backupQueue = buildFallbackChain(currentTier);
+            if (modalState.manualQuality) wrap.dataset.yawfManualQuality = '1';
+            updateQualityUi();
+            video.src = currentTier.url;
+            applyConfiguredVolumeToVideo(video);
+          }
+        }
+        const targetTime = Number(modalState.currentTime || 0);
+        if (Number.isFinite(targetTime) && targetTime > 0) {
+          video.__yawfSyncedBackTime = targetTime;
+          const applySyncedTime = () => {
+            try {
+              if (Number.isFinite(video.duration) && video.duration > 0) {
+                video.currentTime = Math.min(targetTime, Math.max(0, video.duration - 0.25));
+              } else {
+                video.currentTime = targetTime;
+              }
+              if (modalState.playbackRate && modalState.playbackRate !== 1) {
+                video.playbackRate = modalState.playbackRate;
+              }
+            } catch { /* ignore */ }
+          };
+          if (video.readyState >= 1) applySyncedTime();
+          else video.addEventListener('loadedmetadata', applySyncedTime, { once: true });
+        }
       };
 
       wrap.appendChild(video);
@@ -2394,23 +3144,81 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
     };
 
     const videoInstances = new Set();
+    const NON_PLAYER_VIDEO_SUFFIX_RE = /(?:^|-)(?:layer|modal|dialog|popup|drawer|page|view|panel|detail|comment|reply|list|item|sidebar|aside|header|footer|toolbar|action|bar|title|info|desc|meta|author|user|tag|icon|btn|button|menu|danmu|barrage|recommend|related|tip|toast|mask|overlay)$/i;
+
+    const hasDirectMediaProps = instance => {
+      const sources = [instance?.props, instance?.proxy?.$props, instance?.setupState];
+      const keys = ['infos', 'info', 'mediaInfo', 'media_info', 'videoInfo', 'pageInfo', 'page_info', 'data', 'item'];
+      for (const src of sources) {
+        if (!src || typeof src !== 'object') continue;
+        for (const k of keys) {
+          let val;
+          try { val = src[k]; } catch { continue; }
+          if (!val || typeof val !== 'object') continue;
+          const inner = val.media_info || val.mediaInfo || val.page_info?.media_info || val;
+          if (inner && (inner.playback_list || inner.playbackList || inner.stream_url || inner.stream_url_hd || inner.mp4_hd_url || inner.mp4_720p_mp4 || inner.urls)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const hasModalOrCommentShellInVNode = (vnode, depth = 0, visited = new WeakSet()) => {
+      if (!vnode || typeof vnode !== 'object' || depth > 4) return false;
+      if (Array.isArray(vnode)) return vnode.some(c => hasModalOrCommentShellInVNode(c, depth, visited));
+      if (visited.has(vnode)) return false;
+      visited.add(vnode);
+
+      if (typeof vnode.type === 'object' || typeof vnode.type === 'function') {
+        const cName = getComponentName(vnode.type) || '';
+        if (cName === 'feed-video' || /(?:comment|reply|modal|dialog|(?:^|[^p])layer)/i.test(cName)) {
+          return true;
+        }
+      }
+      const cls = typeof vnode.props?.class === 'string' ? vnode.props.class : '';
+      if (cls && /(?:woo-modal|wbpro-layer|reply-?modal|comment-?list)/i.test(cls)) {
+        return true;
+      }
+      if (Array.isArray(vnode.children)) {
+        return vnode.children.some(c => hasModalOrCommentShellInVNode(c, depth + 1, visited));
+      }
+      return false;
+    };
+
     const isCandidateVideoComponent = instance => {
       const name = getComponentName(instance?.type);
-      if (name === 'feed-video') return true;
-      if (!name || !name.includes('video')) return false;
-      // 防止父子两个带 video 的组件重复接管：若祖先已被接管则跳过子组件
+      if (!name) return false;
+      // 防止父子视频组件重复接管：若祖先已被接管或挂钩则跳过子组件
       for (let p = instance.parent; p; p = p.parent) {
-        if (p.__yawfVideoManaged) return false;
+        if (p.__yawfVideoManaged || p.__yawfVideoHooked) return false;
       }
-      return Boolean(findAncestorFeedData(instance));
+      if (name === 'feed-video') return true;
+      // 明确排除弹层外框、详情容器、评论区、标题/图标等非播放器组件
+      if (NON_PLAYER_VIDEO_SUFFIX_RE.test(name)) return false;
+      if (name.includes('video')) {
+        return Boolean(findAncestorFeedData(instance) || hasModalAncestorInstance(instance) || hasDirectMediaProps(instance));
+      }
+      // 弹层内部可能直接挂载不含 "video" 字样的播放器组件（如 wbp-player）
+      if (name.includes('player') && hasModalAncestorInstance(instance)) {
+        return Boolean(hasDirectMediaProps(instance) || findAncestorFeedData(instance));
+      }
+      return false;
     };
 
     const attachVideoManager = instance => {
       if (!instance || instance.__yawfVideoHooked || !isCandidateVideoComponent(instance)) return;
       instance.__yawfVideoHooked = true;
+      const compName = getComponentName(instance?.type);
 
       instance.__yawfTransformRender = result => {
         if (!getConfigBoolean('enhance::nativeVideo')) {
+          instance.__yawfVideoManaged = false;
+          instance.__yawfMediaDescriptor = null;
+          return result;
+        }
+        // 非 feed-video 的泛化匹配组件若内部包裹了评论区或弹层外框，避免误接管外层容器
+        if (compName !== 'feed-video' && hasModalOrCommentShellInVNode(result)) {
           instance.__yawfVideoManaged = false;
           instance.__yawfMediaDescriptor = null;
           return result;
@@ -2422,6 +3230,8 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           instance.__yawfMediaDescriptor = null;
           return result;
         }
+        // 在剔除原外层点击事件之前，保留原组件/子节点的弹层触发回调供「展开」按钮调用
+        captureOriginalOpeners(result, instance);
         const hostVNode = createEmptyHostVNode(result, instance);
         if (!hostVNode) {
           instance.__yawfVideoManaged = false;
@@ -2438,7 +3248,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       if (!instance?.__yawfVideoManaged || !instance.__yawfMediaDescriptor) return;
       const el = instance.subTree?.el || instance.vnode?.el;
       if (el && el.nodeType === 1) {
-        mountOrUpdateNativeDom(el, instance.__yawfMediaDescriptor);
+        mountOrUpdateNativeDom(el, instance.__yawfMediaDescriptor, instance);
       }
     };
 
@@ -2469,6 +3279,12 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       }
     });
 
+    const syncExpandButtonVisibility = () => {
+      document.documentElement?.classList?.toggle('yawf-hide-video-expand', !getConfigBoolean('enhance::videoExpandButton'));
+    };
+    syncExpandButtonVisibility();
+    appReady.then(syncExpandButtonVisibility);
+
     // 响应配置即时热更新
     onConfigChange(['enhance::nativeVideo'], () => {
       const enabled = getConfigBoolean('enhance::nativeVideo');
@@ -2480,6 +3296,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
           const ownWrap = el.querySelector(':scope > .yawf-native-video-wrap');
           if (ownWrap) ownWrap.remove();
           el.removeAttribute('data-yawf-native-video-host');
+          el.removeAttribute('data-yawf-in-modal');
         }
         try { ins.update?.(); } catch { /* ignore */ }
         if (enabled) {
@@ -2504,6 +3321,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         checkAllPlayingVideosInViewport();
       }
     });
+    onConfigChange(['enhance::videoExpandButton'], syncExpandButtonVisibility);
   };
 
   setupNativeVideoPlayer();
@@ -3398,7 +4216,10 @@ const CONFIG_TEMPLATE = /* html */`
       <yawf-rule id="enhance::videoPauseOutOfView" class="yawf-rule-sub">
         <yawf-checkbox key="enhance::videoPauseOutOfView" default="true">视频滚出可视区域（脱离当前页面视野）时自动暂停播放</yawf-checkbox>
       </yawf-rule>
-      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可即时切换该视频清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；页面滚动使视频脱离可视区时自动暂停（画中画与全屏模式除外）；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
+      <yawf-rule id="enhance::videoExpandButton" class="yawf-rule-sub">
+        <yawf-checkbox key="enhance::videoExpandButton" default="true">视频右上角显示「展开」按钮（呼出微博原生视频详情弹层并同步进度与清晰度）</yawf-checkbox>
+      </yawf-rule>
+      <p class="yawf-rule-hint">鼠标悬停在视频右上角时可点击「展开」呼出微博原生大屏详情弹层（自动接管弹层播放器、同步播放进度与清晰度并暂停底层视频），或即时切换清晰度（保留播放进度）；同页播放新视频时自动暂停其他视频；页面滚动使视频脱离可视区时自动暂停（画中画与全屏模式除外）；遇到直播或无直链特殊流媒体时自动保留原播放器兜底。</p>
     </yawf-group>
   </yawf-tab>
   <yawf-tab name="界面清理">
