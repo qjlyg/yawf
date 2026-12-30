@@ -2,7 +2,7 @@
 // @name              yyawf
 // @description       新浪微博（Vue 3 版）内容过滤与界面功能增强（非官方个人增强分支，基于 tiansh/yawf）
 // @namespace         https://github.com/tiansh
-// @version           0.1.4
+// @version           0.1.5
 // @match             *://*.weibo.com/*
 // @exclude           *://passport.weibo.com/*
 // @exclude           *://account.weibo.com/*
@@ -1689,10 +1689,6 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         color: #ff8200;
         font-weight: 600;
       }
-      html.yawf-theater-open,
-      html.yawf-theater-open body {
-        overflow: hidden !important;
-      }
       #yawf-video-theater-modal {
         position: fixed;
         inset: 0;
@@ -1704,6 +1700,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         box-sizing: border-box;
         background: rgba(0, 0, 0, 0.78);
         backdrop-filter: blur(4px);
+        overscroll-behavior: contain;
       }
       .yawf-theater-dialog {
         display: flex;
@@ -1850,6 +1847,7 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       .yawf-theater-body {
         flex: 1 1 auto;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: 12px 16px 20px;
       }
       .yawf-theater-post {
@@ -1881,8 +1879,12 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         margin-top: 8px;
         padding: 8px 10px;
         border-radius: 8px;
-        background: var(--w-b-flat-default, rgba(128, 128, 128, 0.08));
+        background: rgba(128, 128, 128, 0.08);
         font-size: 13px;
+      }
+      .yawf-theater-retweet .yawf-theater-text {
+        font-size: 13px;
+        line-height: 1.6;
       }
       .yawf-theater-retweet-author {
         font-weight: 600;
@@ -1989,13 +1991,15 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         margin-top: 6px;
         padding: 6px 10px;
         border-radius: 6px;
-        background: var(--w-b-flat-default, rgba(128, 128, 128, 0.08));
+        background: rgba(128, 128, 128, 0.08);
         font-size: 12.5px;
+        color: var(--w-main, #333);
       }
       .yawf-theater-subitem {
         padding: 3px 0;
         line-height: 1.55;
         word-break: break-word;
+        color: var(--w-main, #333);
       }
       .yawf-theater-submore {
         margin-top: 4px;
@@ -3319,20 +3323,100 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
         }
       };
 
+      const savedScrollX = window.scrollX || document.documentElement?.scrollLeft || 0;
+      const savedScrollY = window.scrollY || document.documentElement?.scrollTop || 0;
+
+      // 通过事件层隔离背景页滚动，绝不修改 html/body 的 overflow（避免微博 V7 页面高度/虚拟列表复位到顶部）
+      const onBackdropWheel = ev => {
+        if (!body.contains(ev.target)) {
+          ev.preventDefault();
+          return;
+        }
+        const canScroll = body.scrollHeight > body.clientHeight + 1;
+        if (!canScroll) {
+          ev.preventDefault();
+          return;
+        }
+        if (ev.deltaY < 0 && body.scrollTop <= 0) {
+          ev.preventDefault();
+        } else if (ev.deltaY > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1) {
+          ev.preventDefault();
+        }
+      };
+
+      let lastTouchY = 0;
+      const onBackdropTouchStart = ev => {
+        if (ev.touches && ev.touches.length) lastTouchY = ev.touches[0].clientY;
+      };
+      const onBackdropTouchMove = ev => {
+        if (!body.contains(ev.target)) {
+          ev.preventDefault();
+          return;
+        }
+        const canScroll = body.scrollHeight > body.clientHeight + 1;
+        if (!canScroll) {
+          ev.preventDefault();
+          return;
+        }
+        if (ev.touches && ev.touches.length) {
+          const curY = ev.touches[0].clientY;
+          const dy = lastTouchY - curY;
+          lastTouchY = curY;
+          if ((dy < 0 && body.scrollTop <= 0) || (dy > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 1)) {
+            ev.preventDefault();
+          }
+        }
+      };
+
       const onKeyDown = ev => {
         if (ev.key === 'Escape') {
           ev.preventDefault();
           ev.stopPropagation();
           closeActiveTheaterModal();
+          return;
+        }
+        // 阻止 PageUp/PageDown/Home/End/Space/方向键意外滚动底层微博页面（保留 <video> 自身快捷键）
+        const activeTag = document.activeElement?.tagName?.toLowerCase() || '';
+        const isVideoFocused = activeTag === 'video' && stageHost.contains(document.activeElement);
+        const isEditable = activeTag === 'input' || activeTag === 'textarea' || document.activeElement?.isContentEditable;
+        if (isVideoFocused || isEditable) return;
+        const scrollKeys = {
+          PageDown: Math.max(120, Math.round(body.clientHeight * 0.85)),
+          PageUp: -Math.max(120, Math.round(body.clientHeight * 0.85)),
+          ArrowDown: 60,
+          ArrowUp: -60,
+          ' ': Math.max(120, Math.round(body.clientHeight * 0.85)),
+          Home: -body.scrollHeight,
+          End: body.scrollHeight,
+        };
+        if (Object.prototype.hasOwnProperty.call(scrollKeys, ev.key)) {
+          ev.preventDefault();
+          body.scrollTop += scrollKeys[ev.key];
+        }
+      };
+
+      const restoreScrollIfDrifted = () => {
+        const curY = window.scrollY || document.documentElement?.scrollTop || 0;
+        if (Math.abs(curY - savedScrollY) > 2) {
+          try {
+            window.scrollTo({ left: savedScrollX, top: savedScrollY, behavior: 'instant' });
+          } catch {
+            window.scrollTo(savedScrollX, savedScrollY);
+          }
         }
       };
 
       const doClose = () => {
         requestToken += 1;
         document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.removeEventListener('wheel', onBackdropWheel);
+        backdrop.removeEventListener('touchstart', onBackdropTouchStart);
+        backdrop.removeEventListener('touchmove', onBackdropTouchMove);
+        try { stageHost.querySelector('video')?.blur?.(); } catch { /* ignore */ }
         cleanupWrapBeforeRemove(stageHost);
-        document.documentElement?.classList?.remove('yawf-theater-open');
         backdrop.remove();
+        restoreScrollIfDrifted();
+        requestAnimationFrame(restoreScrollIfDrifted);
       };
       activeTheaterCloseFn = doClose;
 
@@ -3340,9 +3424,11 @@ const pageScriptMain = function (initialAllConfig, messageKey, defaultConfigs) {
       backdrop.addEventListener('click', ev => {
         if (ev.target === backdrop) closeActiveTheaterModal();
       });
+      backdrop.addEventListener('wheel', onBackdropWheel, { passive: false });
+      backdrop.addEventListener('touchstart', onBackdropTouchStart, { passive: true });
+      backdrop.addEventListener('touchmove', onBackdropTouchMove, { passive: false });
       document.addEventListener('keydown', onKeyDown, true);
 
-      document.documentElement?.classList?.add('yawf-theater-open');
       (document.body || document.documentElement).appendChild(backdrop);
 
       // 挂载左侧大屏原生 <video>（自动承接 pendingHandoff 清晰度、播放进度、倍速与播放态）
